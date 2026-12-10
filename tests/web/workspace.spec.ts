@@ -123,6 +123,18 @@ test('runs full two-sided customer & business workflows with isolation', async (
     await page.getByRole('button', { name: 'Save settings' }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Assistant settings saved' })).toBeVisible()
 
+    await page.route('**/api/v1/w/*/assistant/test', route => route.fulfill({ json: {
+      status: 'grounded',
+      body: 'Enter **violet compass 731** and wait **17 minutes**. A literal <script> stays text.',
+      sources: [{ document: 'Delivery policy' }],
+    } }), { times: 1 })
+    await page.getByLabel('Question', { exact: true }).fill('How should I proceed?')
+    await page.getByRole('button', { name: 'Run test', exact: true }).click()
+    const preview = page.locator('.bubble.assistant')
+    await expect(preview.locator('strong')).toHaveText(['violet compass 731', '17 minutes'])
+    await expect(preview).toContainText('A literal <script> stays text.')
+    await expect(preview.getByRole('list', { name: 'Sources' })).toContainText('Delivery policy')
+
     await page.getByRole('link', { name: 'Knowledge Base' }).click()
     await page.getByRole('button', { name: 'Add FAQ or article' }).click()
     await page.getByLabel('Title', { exact: true }).fill('Delivery policy')

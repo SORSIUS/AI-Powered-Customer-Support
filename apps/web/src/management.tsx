@@ -151,7 +151,13 @@ export function AssistantScreen() {
             <label>Question<textarea name="body" required maxLength={4000} placeholder="Ask a question your knowledge base can answer"/></label>
             <button className="primary" disabled={busy}>Run test</button>
           </form>
-          {answer && <div className="bubble assistant"><Badge value={answer.status}/><p>{answer.body}</p><Sources sources={answer.sources || []}/></div>}
+          {answer && <div className="bubble assistant">
+            <Badge value={answer.status}/>
+            <p>{answer.body?.split(/(\*\*[^*\r\n]+\*\*)/g).map((part, index) =>
+              index % 2 ? <strong key={index}>{part.slice(2, -2)}</strong> : part
+            )}</p>
+            <Sources sources={answer.sources || []}/>
+          </div>}
         </section>
       </div>
       <section className="card section">
