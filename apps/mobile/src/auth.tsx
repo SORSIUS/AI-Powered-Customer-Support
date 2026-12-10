@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { Image, View } from 'react-native'
 import * as Linking from 'expo-linking'
 import * as Crypto from 'expo-crypto'
 import * as WebBrowser from 'expo-web-browser'
 import { useQuery } from '@tanstack/react-query'
 import { businessCategories, type Session, type Workspace } from '@relaydesk/types'
-import { API_URL, Button, Card, Chips, err, Field, Page, Paragraph, Pending, Title, useApp } from './core'
+import { API_URL, Button, Card, Chips, err, Field, Page, Paragraph, Pending, styles, Title, useApp } from './core'
 
 const googleRedirect = 'relaydesk://oauth/google'
 type Intent = 'customer' | 'create_business' | 'join_business'
@@ -85,7 +86,10 @@ export function Authenticate({ setSession }: { setSession: (session: Session, in
 
   return (
     <Page>
-      <Title>{form ? (registration ? 'Create an account' : recovery ? 'Recover your account' : reset ? 'Reset password' : 'Sign in') : 'Relaydesk'}</Title>
+      <View style={styles.row}>
+        <Image source={require('../assets/icon.png')} accessible={false} style={{ width: 38, height: 38, borderRadius: 11 }}/>
+        <Title>{form ? (registration ? 'Create an account' : recovery ? 'Recover your account' : reset ? 'Reset password' : 'Sign in') : 'Relaydesk'}</Title>
+      </View>
       {!API_URL && <Pending error="EXPO_PUBLIC_API_URL is missing from this build."/>}
       {form ? (
         <Card>
@@ -134,7 +138,7 @@ export function Workspaces() {
   const [code, setCode] = useState('')
   const [category, setCategory] = useState<string>(businessCategories[0])
   const [description, setDescription] = useState('')
-  const [visibility, setVisibility] = useState<'public' | 'private'>('private')
+  const [visibility, setVisibility] = useState('private')
   const businessCode = code.trim().toLowerCase()
   const [adding, setAdding] = useState(false)
   const [invite, setInvite] = useState('')
@@ -180,7 +184,7 @@ export function Workspaces() {
           <Paragraph type="small">Category</Paragraph>
           <Chips options={businessCategories} value={category} onChange={setCategory}/>
           <Paragraph type="small">Directory visibility</Paragraph>
-          <Chips options={['public', 'private']} value={visibility} onChange={v => setVisibility(v as 'public' | 'private')}/>
+          <Chips options={['public', 'private', 'draft']} value={visibility} onChange={setVisibility}/>
           <Field label="Description" value={description} onChangeText={setDescription} multiline maxLength={900}/>
           <Button
             title="Create workspace"

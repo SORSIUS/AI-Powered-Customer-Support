@@ -7,7 +7,7 @@ import * as DocumentPicker from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { Api, subscribe, type Method } from '@relaydesk/api'
-import { colors, surface } from '@relaydesk/tokens'
+import { palettes, surface } from '@relaydesk/tokens'
 import { label, type Session, type Workspace, type Message, type Source } from '@relaydesk/types'
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || (__DEV__ ? 'http://localhost:8000' : '')
@@ -54,9 +54,8 @@ export function usePalette() {
   const { theme } = useApp()
   const system = useColorScheme()
   const dark = theme === 'dark' || (theme === 'system' && system === 'dark')
-  return dark ? { dark, paper: '#21322c', background: '#13231d', ink: '#f1f7f3', muted: '#b4c8bd', line: '#3b554a', accent: '#a8eace', error: '#ffb5a7', tint: '#2b4940' }
-    : { dark, paper: colors.paper, background: colors.background, ink: colors.ink, muted: colors.muted, line: colors.line,
-      accent: colors.teal, error: colors.coral, tint: colors.tealLight }
+  const palette = dark ? palettes.dark : palettes.light
+  return { ...palette, dark, error: palette.coral, tint: palette.accentSoft }
 }
 
 export const styles = StyleSheet.create({
@@ -139,7 +138,7 @@ export function Card({ children, onPress, accent }: { children: ReactNode; onPre
 export function Button({ title, onPress, disabled, secondary, selected }: { title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; selected?: boolean }) {
   const p = usePalette()
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
-    style={({ pressed }) => [styles.button, { backgroundColor: secondary ? p.paper : colors.teal, borderColor: secondary ? p.line : colors.teal, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}>
+    style={({ pressed }) => [styles.button, { backgroundColor: secondary ? p.paper : p.accentFill, borderColor: secondary ? p.line : p.accentFill, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}>
     <Text style={{ color: secondary ? p.ink : '#fff', fontWeight: '700' }}>{title}</Text></Pressable>
 }
 
@@ -162,9 +161,9 @@ export function Page({ children, refresh, refreshing = false }: { children: Reac
 }
 
 export function DashboardHeader({ title, description }: { title: string; description: string }) {
-  return <View style={[styles.card, { backgroundColor: surface.overview, borderColor: surface.overview, paddingVertical: 22 }]}>
-    <Text accessibilityRole="header" style={[styles.title, { color: surface.overviewInk }]}>{title}</Text>
-    <Text style={[styles.body, { color: surface.overviewMuted }]}>{description}</Text>
+  return <View style={[styles.card, { backgroundColor: palettes.dark.overview, borderColor: palettes.dark.overview, paddingVertical: 22 }]}>
+    <Text accessibilityRole="header" style={[styles.title, { color: palettes.dark.overviewInk }]}>{title}</Text>
+    <Text style={[styles.body, { color: palettes.dark.overviewMuted }]}>{description}</Text>
   </View>
 }
 

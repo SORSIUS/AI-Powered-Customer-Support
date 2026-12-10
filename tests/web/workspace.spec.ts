@@ -38,6 +38,17 @@ test('shows Google sign-in with onboarding options and exchanges a verifier-boun
   await expect(page).toHaveURL(/\/business\/create$/)
 })
 
+test('recovers the directory after a network interruption', async ({ page }) => {
+  const directory = /\/api\/v1\/public\/businesses(?:\?.*)?$/
+  await page.route(directory, route => route.abort('internetdisconnected'), { times: 1 })
+  await page.goto('/businesses')
+  await expect(page.getByRole('alert')).toBeVisible()
+  const response = page.waitForResponse(result => directory.test(result.url()) && result.ok())
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await response
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('runs full two-sided customer & business workflows with isolation', async ({ page, browser }) => {
   const stamp = Date.now()
   const browserErrors: string[] = []
@@ -75,6 +86,33 @@ test('runs full two-sided customer & business workflows with isolation', async (
     await page.getByRole('button', { name: 'Create workspace' }).click()
     await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
     await expect(page.locator(`a[href="/chat/${code}"]`)).toHaveCount(0)
+
+    const switcher = page.getByRole('button', { name: 'Workspace: Papertrail Supply (owner)', exact: true })
+    await switcher.press('Enter')
+    await expect(switcher).toHaveAttribute('aria-expanded', 'true')
+    if (process.env.RELAY_SCREENSHOTS) {
+      await page.locator('.sidebar').screenshot({ path: `${process.env.RELAY_SCREENSHOTS}/workspace-dropdown.png` })
+    }
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Papertrail Supply (owner)', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(switcher).toBeFocused()
+    await expect(switcher).toHaveAttribute('aria-expanded', 'false')
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const workspaceNav = page.getByRole('navigation', { name: 'Workspace modules' })
+    const closedNav = await workspaceNav.boundingBox()
+    await switcher.click()
+    expect((await workspaceNav.boundingBox())?.y).toBe(closedNav?.y)
+    const customerMode = page.getByRole('button', { name: 'Switch to Customer Portal', exact: true })
+    await expect(customerMode).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await customerMode.click()
+    await expect(page.getByRole('heading', { name: 'Customer overview' })).toBeVisible()
+    await page.getByRole('button', { name: 'Switch mode: Switch to Business' }).click()
+    await page.getByRole('button', { name: 'Papertrail Supply (owner)', exact: true }).click()
+    await expect(switcher).toBeVisible()
+    await page.setViewportSize({ width: 1440, height: 960 })
     if (process.env.RELAY_SCREENSHOTS) {
       await page.screenshot({ path: `${process.env.RELAY_SCREENSHOTS}/business-overview.png`, fullPage: true })
     }
@@ -196,6 +234,18 @@ test('runs full two-sided customer & business workflows with isolation', async (
     await expect(guest.getByRole('textbox', { name: 'Message' })).toBeVisible()
     expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     await page.getByRole('link', { name: 'Team', exact: true }).click()
+    const expiration = page.getByRole('combobox', { name: 'Expiration', exact: true })
+    await expect(expiration).toHaveValue('72')
+    if (await page.evaluate(() => CSS.supports('appearance', 'base-select'))) {
+      await expect(expiration).toHaveCSS('appearance', 'base-select')
+      await expiration.click()
+      await expect(page.locator('select[name="expires_in_hours"]:open')).toBeVisible()
+      if (process.env.RELAY_SCREENSHOTS) {
+        await page.screenshot({ path: `${process.env.RELAY_SCREENSHOTS}/team-dropdown.png` })
+      }
+      await expiration.getByRole('option', { name: '7 days' }).click()
+      await expect(expiration).toHaveValue('168')
+    }
     for (const role of ['admin', 'agent'] as const) {
       await page.getByLabel('Role', { exact: true }).selectOption(role)
       await page.getByRole('button', { name: 'Create invitation' }).click()

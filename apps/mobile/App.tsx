@@ -59,7 +59,7 @@ export default function App() {
   const [space, setSpace] = useState<Workspace | null>(null)
   const [mode, setMode] = useState<AppMode>('customer')
   const [loaded, setLoaded] = useState(false)
-  const [theme, setTheme] = useState('system')
+  const [theme, setTheme] = useState('dark')
   const persistence = useRef(Promise.resolve())
   const identity = useRef<string | undefined>(undefined)
   const [api] = useState(() => new Api(API_URL, next => {

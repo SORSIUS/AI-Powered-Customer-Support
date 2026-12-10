@@ -21,7 +21,8 @@ Relaydesk is a two-sided, multi-tenant customer support platform connecting cust
    - `relaydesk-db`: Managed PostgreSQL (`relay`, user `relay`).
    - `relaydesk-api`: Python 3.12 Web Service (`rootDir: backend`, migrations in the start command, `healthCheckPath: /ready`).
    - `relaydesk-web`: Static Site (`apps/web/dist`) with SPA and API rewrite rules.
-3. Configure the required `sync: false` secrets in Render before triggering the first deploy:
+3. For an approval-gated release, set **Auto-Deploy** to **Off** on any existing services and review Blueprint auto-sync before merging the release branch.
+4. Configure the required `sync: false` secrets in Render before triggering the first deploy:
    - `WEB_URL`: Public HTTPS origin of `relaydesk-web`, e.g. `https://relaydesk-web.onrender.com`
    - `CORS_ORIGINS`: Comma-separated allowed origins, e.g. `https://relaydesk-web.onrender.com`
    - `LLM_API_KEY`: Groq or OpenAI-compatible API key
@@ -29,8 +30,8 @@ Relaydesk is a two-sided, multi-tenant customer support platform connecting cust
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (optional, for Google OAuth)
    - `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (optional, for password recovery and invitation emails)
    - `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (optional, for external S3-compatible object storage)
-4. If Render assigns a unique hostname suffix to `relaydesk-api` (for example `relaydesk-api-abcd.onrender.com`), update the `/api/*`, `/health`, and `/ready` rewrite destinations in `render.yaml` (or in the Render Static Site **Redirects/Rewrites** settings) to point to that exact backend hostname.
-5. Verify deployment health:
+5. If Render assigns a unique hostname suffix to `relaydesk-api` (for example `relaydesk-api-abcd.onrender.com`), update the `/api/*`, `/health`, and `/ready` rewrite destinations in `render.yaml` (or in the Render Static Site **Redirects/Rewrites** settings) to point to that exact backend hostname.
+6. Verify deployment health:
    - `GET https://<web-or-api-host>/health` returns `{"status":"ok",...}`
    - `GET https://<web-or-api-host>/ready` returns `{"status":"ready",...}`
 
@@ -75,9 +76,10 @@ Relaydesk is a two-sided, multi-tenant customer support platform connecting cust
 - On Render Managed PostgreSQL (paid plans), automated daily snapshots and Point-in-Time Recovery (PITR) are managed in the Render Dashboard.
 - Before applying schema migrations manually, take an on-demand backup:
   ```sh
-  pg_dump "$DATABASE_URL" --format=custom --file="relaydesk-backup-$(date +%Y%m%d%H%M%S).dump"
+  pg_dump "$PG_DSN" --format=custom --file="relaydesk-backup-$(date +%Y%m%d%H%M%S).dump"
   ```
-- Restore into a clean target database with `pg_restore --clean --if-exists --dbname="$TARGET_DATABASE_URL" relaydesk-backup.dump`.
+- Set `PG_DSN` and `TARGET_PG_DSN` to private libpq connection strings with the `postgresql://` scheme. Use a backup role that can read all tenant data and a restore role that can recreate the required objects. Keep dump files encrypted and outside Git.
+- Restore into a freshly provisioned database with `pg_restore --exit-on-error --dbname="$TARGET_PG_DSN" relaydesk-backup.dump`. Compare the Alembic revision, representative row counts and row-level security policies before switching traffic. Back up Chroma and object storage separately when configured.
 
 ### Rollback Procedures
 
@@ -87,6 +89,10 @@ Relaydesk is a two-sided, multi-tenant customer support platform connecting cust
 4. **Object Storage**: Never delete S3 buckets or persistent PostgreSQL volumes during code rollbacks.
 
 ---
+
+### Mobile release verification
+
+Set `EXPO_PUBLIC_API_URL` to the public HTTPS API origin in the EAS **production** environment. The production profile rejects a missing or loopback endpoint. Confirm a signed Android and iOS build against staging before release, including Google return-to-app, push registration and delivery, a ticket update in both directions, and launch after signing out. Exporting the JavaScript bundle checks bundling only.
 
 ## 5. Local Development & Testing Commands
 

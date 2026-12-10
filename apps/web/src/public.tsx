@@ -116,7 +116,7 @@ export function BusinessDirectory({ embedded = false }: { embedded?: boolean }) 
             </article>
           ))}
         </div>
-      ) : <section className="card"><Empty>No public businesses match your search yet.</Empty></section> : <Load error={list.error}/>}
+      ) : <section className="card"><Empty>No public businesses match your search yet.</Empty></section> : <Load error={list.error} retry={() => void list.refetch()}/>}
     </div>
   )
   if (embedded) return content

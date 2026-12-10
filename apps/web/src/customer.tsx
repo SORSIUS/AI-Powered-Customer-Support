@@ -16,7 +16,7 @@ import {
   useCustomerQuery, useSession,
 } from './data'
 import { BusinessDirectory } from './public'
-import { Avatar, Badge, Brand, Empty, Load, Messages, PageTitle, SearchBox, Spinner, downloadFile } from './ui'
+import { Avatar, Badge, Brand, Empty, Load, Messages, PageTitle, SearchBox, Spinner, WorkspaceSwitcher, downloadFile } from './ui'
 
 const customerLinks = [
   ['dashboard', 'Overview', LayoutDashboard],
@@ -55,21 +55,14 @@ export function CustomerPortal() {
       <aside className="sidebar">
         <Link to="/customer/dashboard"><Brand/></Link>
         <div className="stack" style={{ gap: 6 }}>
-          <small style={{ color: '#9ec5b5', paddingLeft: 6 }}>CUSTOMER PORTAL</small>
+          <small style={{ color: 'var(--overviewMuted)', paddingLeft: 6 }}>CUSTOMER PORTAL</small>
           {spaces.data && spaces.data.length > 0 ? (
-            <label className="workspace-select">
-              <Building2 size={16}/>
-              <select aria-label="Switch mode" value="" onChange={e => {
-                if (e.target.value === 'create') navigate('/business/create')
-                else if (e.target.value === 'join') navigate('/business/join')
-                else if (e.target.value) navigate(`/business/${e.target.value}/dashboard`)
-              }}>
-                <option value="">Switch to Business…</option>
-                {spaces.data.map(s => <option key={s.id} value={s.code}>{s.name} ({s.role})</option>)}
-                <option value="create">+ Create business</option>
-                <option value="join">+ Join business</option>
-              </select>
-            </label>
+            <WorkspaceSwitcher label="Switch mode" title="Switch to Business" icon={<Building2 size={16} aria-hidden/>}
+              options={[
+                ...spaces.data.map(space => ({ value: `/business/${space.code}/dashboard`, label: `${space.name} (${space.role})` })),
+                { value: '/business/create', label: 'Create workspace', action: 'create' },
+                { value: '/business/join', label: 'Join workspace', action: 'join' },
+              ]} onSelect={navigate}/>
           ) : (
             <div className="row wrap" style={{ paddingInline: 4 }}>
               <Link className="button sidebar-action" to="/business/create">

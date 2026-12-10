@@ -2,7 +2,7 @@ import { useContext, useState, type FormEvent } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Bell, BookOpen, ChevronDown, ExternalLink, Flag, Inbox, LayoutDashboard,
+  Bell, BookOpen, ExternalLink, Flag, Inbox, LayoutDashboard,
   LifeBuoy, LogOut, Phone, Settings, Shield, Sparkles, Ticket as TicketIcon,
   UserCheck, Users, Zap,
 } from 'lucide-react'
@@ -10,7 +10,7 @@ import { businessCategories, ticketRef, type Alert, type Overview as Metrics, ty
 import { errorText, stored, ToastContext, useActions, useScopeQuery, useSession, useWorkspace, useWorkspaceLive, WorkspaceContext } from './data'
 import { AssistantScreen, AuditLogsScreen, Knowledge, SettingsScreen, Team } from './management'
 import { CallsScreen, CustomerDetailScreen, CustomersScreen, Escalations, InboxScreen, Requests } from './queue'
-import { Avatar, Brand, Empty, Load, PageTitle } from './ui'
+import { Avatar, Brand, Empty, Load, PageTitle, WorkspaceSwitcher } from './ui'
 
 const links = [
   ['dashboard', 'Overview', LayoutDashboard],
@@ -223,21 +223,18 @@ function Shell({
     <div className="shell">
       <aside className="sidebar">
         <Link to={`${basePath}/dashboard`}><Brand/></Link>
-        <label className="workspace-select">
-          <Avatar name={space.name}/>
-          <select value={space.id} aria-label="Workspace" onChange={event => {
-            if (event.target.value === 'new') navigate('/business/create')
-            else if (event.target.value === 'join') navigate('/business/join')
-            else if (event.target.value === 'customer') navigate('/customer/dashboard')
-            else change(event.target.value)
-          }}>
-            {spaces.map(item => <option key={item.id} value={item.id}>{item.name} ({item.role})</option>)}
-            <option value="new">+ Create workspace</option>
-            <option value="join">+ Join workspace</option>
-            <option value="customer">Switch to Customer Portal</option>
-          </select>
-          <ChevronDown size={16}/>
-        </label>
+        <WorkspaceSwitcher label="Workspace" title={`${space.name} (${space.role})`} icon={<Avatar name={space.name}/>}
+          current={space.id} options={[
+            ...spaces.map(item => ({ value: item.id, label: `${item.name} (${item.role})` })),
+            { value: 'new', label: 'Create workspace', action: 'create' },
+            { value: 'join', label: 'Join workspace', action: 'join' },
+            { value: 'customer', label: 'Switch to Customer Portal', action: 'customer' },
+          ]} onSelect={value => {
+            if (value === 'new') navigate('/business/create')
+            else if (value === 'join') navigate('/business/join')
+            else if (value === 'customer') navigate('/customer/dashboard')
+            else if (value !== space.id) change(value)
+          }}/>
         <nav aria-label="Workspace modules">
           {links.map(([segment, title, Icon]) => (
             <NavLink key={segment} end to={`${basePath}/${segment}`}>

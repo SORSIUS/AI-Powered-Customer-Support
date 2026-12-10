@@ -2,7 +2,7 @@ import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { colors, surface } from '@relaydesk/tokens'
+import { palettes, surface } from '@relaydesk/tokens'
 import { SessionProvider } from './data'
 import { GoogleCallback } from './google'
 import { Auth, BusinessDirectory, BusinessPublicProfile, Landing, PublicChat } from './public'
@@ -14,7 +14,7 @@ const Staff = lazy(() => import('./staff').then(module => ({ default: module.Sta
 const CreateBusinessScreen = lazy(() => import('./staff').then(module => ({ default: module.CreateBusinessScreen })))
 const JoinBusinessScreen = lazy(() => import('./staff').then(module => ({ default: module.JoinBusinessScreen })))
 
-for (const [name, value] of Object.entries({ ...colors, ...surface })) {
+for (const [name, value] of Object.entries({ ...palettes.dark, ...surface })) {
   document.documentElement.style.setProperty(`--${name}`, typeof value === 'number' ? `${value}px` : value)
 }
 const query = new QueryClient({ defaultOptions: { queries: { staleTime: 1500, retry: false } } })

@@ -1,10 +1,59 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Inbox, LoaderCircle, MessageSquareText, Search, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Building2, Check, ChevronDown, Inbox, LoaderCircle, LogIn, Plus, Search, UserRound, X } from 'lucide-react'
 import { label, type Message, type Source } from '@relaydesk/types'
 import { ToastContext, date, errorText } from './data'
 
 export function Brand() {
-  return <span className="brand"><span className="brand-icon"><MessageSquareText size={21}/></span>Relaydesk</span>
+  return <span className="brand"><span className="brand-icon"><img src="/relaydesk.svg" width={34} height={34} alt=""/></span>Relaydesk</span>
+}
+
+const workspaceOptionIcons = { workspace: Building2, create: Plus, join: LogIn, customer: UserRound }
+
+export function WorkspaceSwitcher({ label, title, icon, options, current, onSelect }: {
+  label: string
+  title: string
+  icon: ReactNode
+  options: { value: string; label: string; action?: Exclude<keyof typeof workspaceOptionIcons, 'workspace'> }[]
+  current?: string
+  onSelect: (value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+
+  function close() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  return (
+    <div className="workspace-select" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }} onKeyDown={event => {
+      if (open && event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }}>
+      <button className="workspace-trigger" type="button" ref={trigger} aria-label={`${label}: ${title}`}
+        aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+        {icon}<span title={title}>{title}</span><ChevronDown size={16} aria-hidden/>
+      </button>
+      <ul className="workspace-options" id={id} hidden={!open}>
+        {options.map(option => {
+          const Icon = workspaceOptionIcons[option.action ?? 'workspace']
+          return <li key={option.value} className={option.action ? 'workspace-action' : undefined}>
+            <button type="button" aria-current={option.value === current ? 'true' : undefined}
+              onClick={() => { close(); onSelect(option.value) }}>
+              <Icon size={16} aria-hidden/>
+              <span>{option.label}</span>
+              {option.value === current && <Check className="workspace-check" size={16} aria-hidden/>}
+            </button>
+          </li>
+        })}
+      </ul>
+    </div>
+  )
 }
 
 export function Toasts({ children }: { children: ReactNode }) {
@@ -23,8 +72,10 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty"><Inbox size={24} aria-hidden/>{children}</div>
 }
 
-export function Load({ error }: { error?: unknown }) {
-  return error ? <div className="error" role="alert">{errorText(error)}</div> :
+export function Load({ error, retry }: { error?: unknown; retry?: () => void }) {
+  return error ? <div className="error stack"><span role="alert">{errorText(error)}</span>
+    {retry && <div><button className="secondary" type="button" onClick={retry}>Try again</button></div>}
+  </div> :
     <div className="skeleton" role="status" aria-label="Loading"><span/><span/><span/></div>
 }
 

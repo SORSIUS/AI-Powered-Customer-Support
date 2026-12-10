@@ -4,7 +4,8 @@ WORKDIR /app
 COPY requirements.txt ./
 COPY requirements-local-embeddings.txt ./
 ARG WITH_LOCAL_EMBEDDINGS=1
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN pip install --no-cache-dir --upgrade 'pip>=26.2,<27' \
+    && pip install --no-cache-dir -r requirements.txt \
     && if [ "$WITH_LOCAL_EMBEDDINGS" = "1" ]; then pip install --no-cache-dir -r requirements-local-embeddings.txt; fi \
     && useradd --system --create-home relay \
     && install -d -o relay -g relay /home/relay/models
