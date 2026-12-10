@@ -1,7 +1,7 @@
 {
   "cli":{"version":">=16.0.0","appVersionSource":"local"},
   "build":{
-    "preview":{"distribution":"internal","android":{"buildType":"apk"},"environment":"preview"},
-    "production":{"autoIncrement":true,"environment":"production"}
+    "preview":{"node":"22.22.1","distribution":"internal","android":{"buildType":"apk"},"environment":"preview"},
+    "production":{"node":"22.22.1","autoIncrement":true,"environment":"production"}
   }
 }

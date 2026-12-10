@@ -94,6 +94,15 @@ Relaydesk is a two-sided, multi-tenant customer support platform connecting cust
 
 Set `EXPO_PUBLIC_API_URL` to the public HTTPS API origin in the EAS **production** environment. The production profile rejects a missing or loopback endpoint. Confirm a signed Android and iOS build against staging before release, including Google return-to-app, push registration and delivery, a ticket update in both directions, and launch after signing out. Exporting the JavaScript bundle checks bundling only.
 
+### HTTPS staging and signed Android preview
+
+- Give staging its own Compose project, database, and volumes. Bind the web service to a separate loopback port (for example, `WEB_BIND=127.0.0.1:18080`). Put its private environment file outside Git. Test with synthetic data.
+- Use the same staging HTTPS origin for the web app, `WEB_URL`, and the EAS **preview** variable `EXPO_PUBLIC_API_URL`. Add the exact `https://<staging-host>/api/v1/auth/google/callback` URI to the Google Web OAuth client and set it as the staging backend's `GOOGLE_REDIRECT_URI`. API readiness must pass over HTTPS before building.
+- The existing `preview` profile builds a signed Android APK using the Expo project’s Android credentials. From `apps/mobile`, run `eas build --platform android --profile preview`. The preview environment needs the public EAS project ID and the Firebase `GOOGLE_SERVICES_JSON` file. Expo uses the separately uploaded FCM v1 service account key for delivery. Windows and CI should use Node 22 or newer with the patched build tools.
+- On Android, sign in with Google and open a staging business workspace. Enable push in **Profile** and allow notifications. Put the app in the background and create an urgent ticket as a customer on the staging website. Confirm that tapping the received notification opens the ticket. Change its status on mobile and verify the web update, then send a web reply and verify it on mobile. Use a connected or physical device for this check.
+- An iOS internal build needs Apple signing credentials and a provisioned test device. Verify the same flow on iOS with APNs configured before a public iOS release.
+- When reusing a development tunnel for staging, keep the tunnel and the staging containers running throughout device testing. If the origin changes, update the Google callback and preview API URL and rebuild the APK.
+
 ## 5. Local Development & Testing Commands
 
 ```sh
