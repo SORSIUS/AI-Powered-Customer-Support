@@ -28,6 +28,7 @@ class User(Record, Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str] = mapped_column(String(120))
     password: Mapped[str] = mapped_column(Text)
+    google_subject: Mapped[str | None] = mapped_column(String(255), index=True, unique=True)
 
 
 class Business(Record, Base):

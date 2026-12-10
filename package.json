@@ -9,9 +9,13 @@
     "dev:web": "npm run dev --workspace @relaydesk/web",
     "build:web": "npm run build --workspace @relaydesk/web",
     "dev:mobile": "npm run start --workspace @relaydesk/mobile",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:client": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-transform-types --test tests/client/api.test.mts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2"
+  },
+  "overrides": {
+    "postcss": "8.5.34"
   }
 }

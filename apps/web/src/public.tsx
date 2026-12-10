@@ -5,6 +5,7 @@ import { ArrowRight, BookOpen, Headset, LifeBuoy, MessageCircle, Paperclip, Send
 import type { Action, GuestHistory, GuestSession, PublicBusiness, Session } from '@relaydesk/types'
 import { subscribe } from '@relaydesk/api'
 import { base, errorText, stored, useSession } from './data'
+import { GoogleSignIn } from './google'
 import { Badge, Brand, Load, Messages, Spinner, downloadFile } from './ui'
 
 export function Landing({ features = false }: { features?: boolean }) {
@@ -80,6 +81,7 @@ export function Auth({ mode }: { mode: 'login' | 'register' | 'recover' | 'reset
       {notice && <div role="status" className="notice">{notice}</div>}
       <button className="primary" disabled={busy || ((joining || passwordOnly) && !token)}>{busy ? 'Working…' : emailOnly ? 'Send reset link' : passwordOnly ? 'Save password' : joining ? 'Join workspace' : register ? 'Create account' : 'Sign in'}</button>
     </form>
+    {(mode === 'login' || mode === 'register') && <GoogleSignIn disabled={busy}/>}
     {joining && !session ? <button className="text-button" onClick={() => setRegister(!register)}>{register ? 'I already have an account' : 'Create an account to join'}</button> :
       <div className="auth-links"><Link to={register ? '/login' : '/register'}>{register ? 'Sign in' : 'Create an account'}</Link>{mode === 'login' && <Link to="/recover">Forgot password?</Link>}</div>}
   </section></main>

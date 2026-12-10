@@ -36,7 +36,7 @@ For manual backend development, use Python 3.12+, install `backend/requirements-
 
 ```sh
 alembic upgrade head
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
 Run `python -m app.worker` in another terminal. From the repository root, use Node 22+, `npm ci` and `npm run dev:web`. Set `WEB_URL` to the Vite address when sending invitations and reset links from that instance.
@@ -54,6 +54,7 @@ Run `npm run dev:mobile` from the root. Sign in with the web account, then selec
 | `DATABASE_URL`, `APP_DB_PASSWORD`, `POSTGRES_PASSWORD` | Application database connection and separate application and bootstrap passwords. |
 | `JWT_SECRET` | Random signing secret, at least 32 characters. |
 | `WEB_URL`, `CORS_ORIGINS`, `SITE_ADDRESS` | Browser origin, account email links and deployment host. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Optional server-side credentials for Google sign-in and signup. |
 | `CHROMA_URL` | Private Chroma server address. |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Function-calling model and provider. |
 | `EMBEDDING_PROVIDER` | `minilm` for local embeddings or `openai` for a compatible embeddings API. |
@@ -64,24 +65,53 @@ Run `npm run dev:mobile` from the root. Sign in with the web account, then selec
 
 Choose the embedding model before ingestion. To change it after indexing, use a fresh Chroma volume and reprocess the documents using the new configuration.
 
+### Where to get each value
+
+Copy the sample to `.env` in the repository root if the file does not already exist. Mobile public values go in `apps/mobile/.env` for development or in the corresponding EAS environment for builds. Keep server credentials in the root `.env` locally and in the host's secret settings or a restricted file on the server.
+
+| Setting | Value or source |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Your generated bootstrap password for the Compose database. |
+| `APP_DB_PASSWORD` | A different generated password for the least-privilege PostgreSQL role `relay`. |
+| `DATABASE_URL` | Copy the Compose URL and use the same application password after `relay:`. The hostname `db` is internal to Compose. URL-encode passwords containing reserved characters. |
+| `JWT_SECRET` | An independent random value of at least 32 characters. Keep it stable across API restarts. |
+| `WEB_URL` | Use `http://localhost:8080` with Compose, `http://localhost:5173` with Vite, or your public HTTPS origin in production. |
+| `CORS_ORIGINS` | Origins allowed to call the API from a browser. Keep `http://localhost:5173` for local Vite. In production use your actual HTTPS web origin. Separate multiple origins with commas. |
+| `ENVIRONMENT` | `development` locally and `production` on the public host. Set `SITE_ADDRESS` on the host to the DNS hostname without the scheme. |
+| `CHROMA_URL` | Keep `http://chroma:8000` in Compose. Use the appropriate private server URL for a different Chroma installation. |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Keep the sample Groq endpoint and model. Create the key at [GroqCloud API Keys](https://console.groq.com/keys) and paste it into `LLM_API_KEY`. |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY` | Keep `minilm` and leave the key blank for local embeddings. The base URL and model apply only if you select `openai` and supply an embeddings provider key. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Optional. Use the host, STARTTLS port (usually `587`), SMTP username, SMTP password and verified sender from your email provider. Leave the host and sender blank until email delivery is needed. |
+| `EXPO_PUSH_ACCESS_TOKEN` | Optional unless enhanced push security is enabled. Generate an Expo access token for the backend. Device delivery also requires platform credentials such as Android FCM v1. [Expo push and credentials guide](https://docs.expo.dev/push-notifications/sending-notifications/) |
+| `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_EAS_PROJECT_ID` | Use the app's reachable API origin and the project ID from the Expo project settings. These two values are public and belong in the mobile build environment. [Expo first build](https://docs.expo.dev/build/setup/) |
+| `GOOGLE_SERVICES_JSON` | Android push build only. Register Android package `com.relaydesk.support` in Firebase and download `google-services.json`. Add it as an EAS file environment variable of this name. For a local native build, set the path in `apps/mobile/.env`. Upload the separate FCM v1 service account key to Expo's credentials console. [Expo Android push setup](https://docs.expo.dev/push-notifications/fcm-credentials/) |
+
+### Google sign-in
+
+1. Create a project in Google Cloud. In Google Auth Platform, complete Branding and Audience. If the app is in testing, add the Google accounts you plan to use under test users. Create an OAuth client of type **Web application** for the Relaydesk backend. [Google OAuth client setup](https://developers.google.com/workspace/guides/create-credentials)
+2. Add the exact callback as an authorized redirect URI. For Compose use `http://localhost:8080/api/v1/auth/google/callback`. For Vite use `http://localhost:5173/api/v1/auth/google/callback`. On the host use `https://YOUR-DOMAIN/api/v1/auth/google/callback`. Set the one for the environment in `GOOGLE_REDIRECT_URI`, copy that client's ID and secret to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, run the database migrations, and restart the API. [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)
+3. Both clients use the backend's Google callback. Android and iOS need an installed Expo build with the app's custom return scheme and a reachable HTTPS backend. For an Android test build, configure the Expo project and run the preview build command below. [Expo authentication redirects](https://docs.expo.dev/guides/authentication/)
+
+The first Google sign-in creates a Relaydesk account. Subsequent sign-ins use Google's stable account identifier. If the email is already registered with a password, use that account's existing sign-in method.
+
 ## Testing
 
 - Run `pytest -q` from `backend`. Set `RELAY_TEST_DATABASE` to a separate PostgreSQL database owned by a role without `BYPASSRLS` to exercise the database policies and WebSockets. Keep that database separate from production.
 - With a test Chroma server running, set `CHROMA_URL` and `RELAY_TEST_CHROMA=1`. Set `RELAY_TEST_REAL_EMBEDDINGS` to the local model cache directory to test real MiniLM vectors. Provider function calls in the automated suite use an HTTP test fixture.
 - Set `RELAY_TEST_LIVE_LLM=1` with an active model key and a test Chroma server to run the opt-in provider smoke test. Groq's default model uses [local function calling](https://console.groq.com/docs/tool-use/overview).
-- Run `npm run typecheck` and `npm run build:web`. In `apps/mobile`, run `npx expo export --platform all` to check Android and iOS JavaScript bundles.
+- Run `npm run test:client`, `npm run typecheck` and `npm run build:web`. In `apps/mobile`, run `npx expo export --platform all` to check Android and iOS JavaScript bundles.
 - For the browser workflow, start the backend at port 8000 and run `npx playwright install chromium` and `npx playwright test`. Select an installed browser with `RELAY_BROWSER_CHANNEL` when appropriate. To create a Postman workspace, import the running service's `/openapi.json` and set the server and bearer credentials for the desired role.
 - Follow the [demo plan](docs/demo.md) for a live provider, physical device and production verification.
 
 ## Deployment
 
-On a Docker host, point a DNS name to the host, open ports 80 and 443, and set `SITE_ADDRESS` to that hostname, `WEB_URL` to its HTTPS origin, and `ENVIRONMENT=production`. Keep PostgreSQL and Chroma on the private Compose network. Back up both data volumes and configure LLM and SMTP credentials before sharing the public URL.
+An Ubuntu VM with Docker Compose can run the web app, API, worker, PostgreSQL and Chroma together. For example, create a DigitalOcean Droplet with your SSH key once you are ready to pay for hosting. Point a DNS name to the VM, open ports 80 and 443, and set `SITE_ADDRESS` to that hostname, `WEB_URL` to its HTTPS origin, and `ENVIRONMENT=production`. Keep PostgreSQL and Chroma on the private Compose network. Back up both data volumes and configure the provider credentials before sharing the public URL. [Create an Ubuntu Droplet](https://docs.digitalocean.com/products/droplets/how-to/create/)
 
 ```sh
 docker compose -f docker-compose.yml -f infrastructure/compose.production.yml up --build -d
 ```
 
-From `apps/mobile`, sign in to Expo and link the project with `eas init`. Set the production API URL and EAS project ID in the chosen EAS environment. Configure Android FCM v1 credentials and iOS APNs credentials for push delivery.
+Create a Relaydesk project in the Expo dashboard and copy its project UUID. Sign in with `eas login` from `apps/mobile` and set `EXPO_PUBLIC_EAS_PROJECT_ID` in the same terminal before running EAS commands so the dynamic app config resolves the project. Add both public Expo values to the EAS `preview` and `production` environments you use for builds. Configure Android FCM v1 and iOS APNs credentials for push delivery. [Expo environment variables](https://docs.expo.dev/eas/environment-variables/)
 
 ```sh
 eas build --platform android --profile preview

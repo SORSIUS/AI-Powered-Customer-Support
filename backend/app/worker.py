@@ -40,6 +40,21 @@ def work_document(tenant):
     return True
 
 
+def work_push(tenant):
+    current = now()
+    with transaction(tenant) as db:
+        push = db.scalar(select(Notification).where(Notification.tenant_id == tenant,
+            Notification.push_status == "pending", or_(
+                Notification.attempts == 0,
+                (Notification.attempts == 1) & (Notification.updated_at <= current - timedelta(seconds=10)),
+                (Notification.attempts == 2) & (Notification.updated_at <= current - timedelta(seconds=30)),
+            )).order_by(Notification.created_at).limit(1).with_for_update(skip_locked=True))
+        if not push:
+            return False
+        deliver_push(db, push)
+        return True
+
+
 def run():
     logging.basicConfig(level=logging.INFO)
     cycles = 0
@@ -58,13 +73,7 @@ def run():
                     if cleanup:
                         clean_vectors(db, cleanup)
                         busy = True
-                with transaction(tenant) as db:
-                    push = db.scalar(select(Notification).where(Notification.tenant_id == tenant,
-                        Notification.push_status == "pending").order_by(Notification.created_at)
-                        .limit(1).with_for_update(skip_locked=True))
-                    if push:
-                        deliver_push(db, push)
-                        busy = True
+                busy = work_push(tenant) or busy
         except Exception:
             logger.warning("Worker could not reach a backing service; retrying")
             time.sleep(4)

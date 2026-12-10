@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import * as Linking from 'expo-linking'
+import * as Crypto from 'expo-crypto'
+import * as WebBrowser from 'expo-web-browser'
 import { useQuery } from '@tanstack/react-query'
 import type { Session, Workspace } from '@relaydesk/types'
 import { API_URL, Button, Card, err, Field, Page, Paragraph, Pending, Title, useApp } from './core'
+
+const googleRedirect = 'relaydesk://oauth/google'
 
 export function Authenticate({ setSession }: { setSession: (session: Session) => void }) {
   const { api } = useApp()
@@ -15,12 +19,35 @@ export function Authenticate({ setSession }: { setSession: (session: Session) =>
   const [notice, setNotice] = useState('')
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
+  const google = useQuery({ queryKey: ['google-enabled'], enabled: !!API_URL,
+    queryFn: () => api.json<{ enabled: boolean }>('/auth/google', { token: null }) })
   const linkToken = link ? Linking.parse(link).queryParams?.token : undefined
   const form = screen !== 'welcome'
   const recovery = screen === 'recover'
   const reset = screen === 'reset'
   const registration = screen === 'register'
   const switchTo = (next: string) => { setScreen(next); setNotice(''); setFailure('') }
+  const signInWithGoogle = async () => {
+    setBusy(true); setFailure('')
+    try {
+      const verifier = Array.from(await Crypto.getRandomBytesAsync(32),
+        value => value.toString(16).padStart(2, '0')).join('')
+      const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier,
+        { encoding: Crypto.CryptoEncoding.BASE64 })
+      const challenge = digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      const flow = await api.json<{ url: string }>('/auth/google/start',
+        { method: 'POST', token: null, body: { platform: 'mobile', challenge } })
+      const result = await WebBrowser.openAuthSessionAsync(flow.url, googleRedirect)
+      if (result.type !== 'success') return
+      if (!result.url.startsWith(googleRedirect + '?')) throw new Error('Invalid Google sign-in return URL.')
+      const reply = Linking.parse(result.url).queryParams
+      if (reply?.error === 'cancelled') return
+      if (typeof reply?.code !== 'string') throw new Error('Google sign-in could not be verified. Start again.')
+      const session = await api.json<Session>('/auth/google/exchange',
+        { method: 'POST', token: null, body: { code: reply.code, verifier } })
+      setSession(session)
+    } catch (error) { setFailure(err(error)) } finally { setBusy(false) }
+  }
   const submit = async () => {
     setBusy(true); setNotice(''); setFailure('')
     try {
@@ -49,6 +76,8 @@ export function Authenticate({ setSession }: { setSession: (session: Session) =>
       {!!notice && <Paragraph>{notice}</Paragraph>}
       <Button title={busy ? 'Working…' : recovery ? 'Send reset link' : reset ? 'Save password' : registration ? 'Register' : 'Sign in'}
         onPress={() => void submit()} disabled={busy || !API_URL || (!reset && !email.trim()) || (!recovery && !password)}/>
+      {google.data?.enabled && (screen === 'login' || registration) &&
+        <Button title="Continue with Google" secondary onPress={() => void signInWithGoogle()} disabled={busy}/>}
       {screen === 'login' && <Button title="Forgot password?" secondary onPress={() => switchTo('recover')}/>}
       {recovery && <Button title="Enter reset token" secondary onPress={() => switchTo('reset')}/>}
       <Button title="Back" secondary onPress={() => switchTo('welcome')}/>

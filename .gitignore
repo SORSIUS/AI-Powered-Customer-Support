@@ -1,5 +1,7 @@
 .env
 .env.local
+apps/mobile/google-services.json
+apps/mobile/firebase-service-account.json
 .deps/
 .chroma/
 .cache/

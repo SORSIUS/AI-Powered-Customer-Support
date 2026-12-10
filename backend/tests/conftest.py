@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -27,5 +28,5 @@ def database(tmp_path_factory):
 
 @pytest.fixture
 def client(database):
-    with TestClient(app) as client:
+    with TestClient(app, client=(f"qa-{uuid4().hex}", 50000)) as client:
         yield client

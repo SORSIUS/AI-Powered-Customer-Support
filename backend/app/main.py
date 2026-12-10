@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from . import auth, live, public, workspace
+from . import auth, google_auth, live, public, workspace
 from .config import settings
 from .db import transaction
 from .rag import MAX_FILE
@@ -62,5 +62,5 @@ def ready():
     return {"status": "ready"}
 
 
-for router in (auth.router, auth.workspaces, workspace.router, public.router, live.router):
+for router in (auth.router, google_auth.router, auth.workspaces, workspace.router, public.router, live.router):
     app.include_router(router, prefix="/api/v1")

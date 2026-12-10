@@ -1,19 +1,23 @@
 import json
 import os
+from datetime import timedelta
+from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx
 import pymupdf
 import pytest
+from docx import Document as WordDocument
 from openai import OpenAI
 from sqlalchemy import select, text
 from starlette.websockets import WebSocketDisconnect
 
-from app import agents, rag
+from app import agents, auth, rag, support
 from app.config import settings
 from app.db import transaction
-from app.models import AssistantConfig, Document, Member, Ticket
-from app.worker import work_document
+from app.models import AssistantConfig, Device, Document, Member, Notification, Ticket, VectorCleanup, now
+from app.worker import work_document, work_push
 
 API = "/api/v1"
 PASSWORD = "A local passphrase with 30 chars"
@@ -102,7 +106,8 @@ def test_auth_refresh_membership_and_secrets(client):
     request(client, "POST", "/auth/refresh", json={"token": refreshed["refresh_token"]}, expected=401)
 
 
-def test_pdf_parsing_and_unavailable_provider(client):
+def test_pdf_parsing_and_unavailable_provider(client, monkeypatch):
+    monkeypatch.setattr(settings(), "llm_api_key", "")
     session = account(client)
     space, staff, public = workspace(client, session)
     token = session["access_token"]
@@ -120,9 +125,107 @@ def test_pdf_parsing_and_unavailable_provider(client):
     assert not request(client, "GET", staff + "/documents", token=token)
     turn = request(client, "POST", public + "/conversation/messages", token=guest(client, public)["token"],
                    json={"body": "How long does delivery take?"})
-    if not os.environ.get("LLM_API_KEY"):
-        assert turn["status"] == "failed"
+    assert turn["status"] == "failed"
     assert all(len(chunk) <= 50 for chunk in rag.split_text("sample sentence " * 60, 50, 10))
+
+
+def test_password_recovery_revokes_old_sessions(client, monkeypatch):
+    deliveries = []
+    monkeypatch.setattr(settings(), "smtp_host", "mail.example.com")
+    monkeypatch.setattr(settings(), "smtp_from", "support@example.com")
+    monkeypatch.setattr(auth, "send_link", lambda *args: deliveries.append(args))
+    session = account(client)
+    email = session["user"]["email"]
+    known = request(client, "POST", "/auth/recover", json={"email": email}, expected=202)
+    unknown = request(client, "POST", "/auth/recover", json={"email": "unknown@example.com"}, expected=202)
+    assert known == unknown
+    assert len(deliveries) == 1 and deliveries[0][0] == email
+    link = urlsplit(deliveries[0][2])
+    assert link.path == "/reset"
+    reset_token = parse_qs(link.query)["token"][0]
+    new_password = "A new unrelated password for this test"
+    payload = {"password": new_password, "token": reset_token}
+    request(client, "POST", "/auth/reset", json=payload, expected=204)
+    request(client, "POST", "/auth/reset", json=payload, expected=401)
+    request(client, "GET", "/workspaces", token=session["access_token"], expected=401)
+    request(client, "POST", "/auth/refresh", json={"token": session["refresh_token"]}, expected=401)
+    request(client, "POST", "/auth/login", json={"email": email, "password": PASSWORD}, expected=401)
+    current = request(client, "POST", "/auth/login", json={"email": email, "password": new_password})
+    profile = request(client, "PATCH", "/auth/me", token=current["access_token"], json={"name": "Updated owner"})
+    assert profile["name"] == "Updated owner"
+
+
+def test_staff_queue_assignment_notes_and_push(client, monkeypatch):
+    owner, responder = account(client), account(client, "Responder")
+    token, responder_token = owner["access_token"], responder["access_token"]
+    space, staff, public = workspace(client, owner)
+    email = responder["user"]["email"]
+    invite = request(client, "POST", staff + "/team/invite", token=token, expected=201,
+                     json={"email": email, "role": "agent"})
+    invitation = parse_qs(urlsplit(invite["link"]).query)["token"][0]
+    request(client, "POST", "/workspaces/join", token=responder_token, json={"token": invitation}, expected=204)
+    branding = {"name": "Customer Care", "description": "Support team", "logo_url": "https://example.com/logo.png", "accent": "#114455"}
+    request(client, "PATCH", staff + "/business", token=responder_token, json=branding, expected=403)
+    request(client, "PATCH", staff + "/business", token=token, json=branding)
+    assert request(client, "GET", public)["name"] == branding["name"]
+    customer = guest(client, public)
+    create = staff + f"/conversations/{customer['id']}/tickets"
+    issue = {"title": "Damaged delivery", "description": "The parcel arrived torn.",
+             "category": "Shipping and Delivery", "priority": "urgent"}
+    ticket = request(client, "POST", create, token=responder_token, json=issue, expected=201)
+    repeat = request(client, "POST", create, token=token, json=issue, expected=201)
+    assert repeat["duplicate"] and repeat["id"] == ticket["id"]
+    path = staff + f"/tickets/{ticket['id']}"
+    request(client, "PATCH", path, token=token, json={"assignee_id": uuid4().hex}, expected=422)
+    request(client, "PATCH", path, token=token,
+            json={"assignee_id": responder["user"]["id"], "status": "in_progress"})
+    filtered = request(client, "GET", staff + "/tickets?assigned=true&active=true&priority=urgent&q=damaged",
+                       token=responder_token)
+    assert [row["id"] for row in filtered] == [ticket["id"]]
+    request(client, "POST", path + "/notes", token=responder_token,
+            json={"body": "Internal carrier reference"}, expected=201)
+    assert "Internal carrier reference" in {item["body"] for item in
+        request(client, "GET", path, token=token)["activity"]}
+    guest_ticket = request(client, "GET", public + f"/tickets/{ticket['id']}", token=customer["token"])
+    assert guest_ticket["status"] == "in_progress" and "activity" not in guest_ticket
+    alerts = request(client, "GET", staff + "/notifications", token=responder_token)
+    assignment = next(alert for alert in alerts if alert["kind"] == "assignment")
+    request(client, "POST", staff + f"/notifications/{assignment['id']}/read", token=token, expected=404)
+    request(client, "POST", staff + f"/notifications/{assignment['id']}/read", token=responder_token, expected=204)
+    device = {"token": "ExpoPushToken[relaydesk-test]"}
+    request(client, "POST", staff + "/devices", token=responder_token, json=device, expected=204)
+    request(client, "POST", staff + "/devices", token=responder_token, json=device, expected=204)
+    receipts = [{"status": "error", "details": {"error": "MessageRateExceeded"}},
+                {"status": "ok", "id": "receipt-1"}]
+    sent = []
+
+    def send(url, **options):
+        sent.append(options["json"])
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"data": [receipts.pop(0)]})
+
+    monkeypatch.setattr(support.httpx, "post", send)
+    with transaction(space["id"]) as db:
+        assert len(list(db.scalars(select(Device)))) == 1
+        for item in db.scalars(select(Notification).where(Notification.id != assignment["id"])):
+            item.push_status = "skipped"
+    assert work_push(space["id"])
+    assert not work_push(space["id"])
+    with transaction(space["id"]) as db:
+        record = db.get(Notification, assignment["id"])
+        assert record.attempts == 1 and record.push_status == "pending"
+        record.updated_at = now() - timedelta(seconds=11)
+    assert work_push(space["id"])
+    with transaction(space["id"]) as db:
+        record = db.get(Notification, assignment["id"])
+        assert record.attempts == 2 and record.push_status == "submitted"
+    assert sent[0][0]["data"]["id"] == ticket["id"]
+    request(client, "PUT", staff + "/preferences", token=responder_token, json={"push": False})
+    with transaction(space["id"]) as db:
+        alert = db.scalar(select(Notification).where(Notification.user_id == responder["user"]["id"],
+                                                     Notification.kind == "urgent_ticket"))
+        support.deliver_push(db, alert)
+        assert alert.push_status == "skipped" and not alert.attempts
+    request(client, "DELETE", staff + "/devices", token=responder_token, json=device, expected=204)
 
 
 def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch):
@@ -265,12 +368,32 @@ def test_live_chroma_index_search_source_and_delete(client, monkeypatch):
     result = request(client, "POST", public + "/conversation/messages", token=guest(client, public)["token"],
                      json={"body": "How long does standard shipping take?"})
     assert result["sources"] == [{"document": "Shipping policy.pdf", "page": 1}]
-    request(client, "DELETE", staff + f"/documents/{first['id']}", token=token, expected=204)
+    path = staff + f"/documents/{first['id']}"
+    request(client, "PUT", path, token=token, expected=202, files={"file": ("Shipping policy.pdf", b"%PDF-damaged")})
+    assert work_document(space["id"])
+    rows = request(client, "GET", staff + "/documents", token=token)
+    assert rows[0]["status"] == "failed"
+    assert request(client, "GET", staff + "/knowledge/search?q=standard+shipping", token=token) == []
+    request(client, "POST", path + "/retry", token=token, expected=202)
+    assert work_document(space["id"])
+    assert request(client, "GET", staff + "/documents", token=token)[0]["status"] == "failed"
+    replacement = BytesIO()
+    word = WordDocument()
+    word.add_paragraph("Standard shipping takes seven business days.")
+    word.save(replacement)
+    request(client, "PUT", path, token=token, expected=202,
+            files={"file": ("Updated Shipping.docx", replacement.getvalue())})
+    assert work_document(space["id"])
+    hits = request(client, "GET", staff + "/knowledge/search?q=standard+shipping", token=token)
+    assert [hit["document"] for hit in hits] == ["Updated Shipping.docx"]
+    assert "seven" in hits[0]["text"] and hits[0]["page"] is None
+    request(client, "POST", path + "/retry", token=token, expected=202)
+    assert work_document(space["id"])
+    request(client, "DELETE", path, token=token, expected=204)
     assert request(client, "GET", staff + "/knowledge/search?q=standard+shipping", token=token) == []
     with transaction(space["id"]) as db:
-        from app.models import VectorCleanup
-        job = db.scalar(select(VectorCleanup).where(VectorCleanup.document_id == first["id"]))
-        rag.clean_vectors(db, job)
+        for job in db.scalars(select(VectorCleanup).where(VectorCleanup.document_id == first["id"])).all():
+            rag.clean_vectors(db, job)
     assert rag.collection(space["id"]).count() == 0
     assert rag.collection(other["id"]).count() == 1
 

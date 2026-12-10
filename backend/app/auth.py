@@ -67,7 +67,7 @@ def login(data: Login, request: Request):
     limit(request, "login-account", 10, subject=data.email.lower())
     with transaction() as db:
         user = db.scalar(select(User).where(User.email == data.email.lower()).with_for_update())
-        valid = password_matches(user.password if user else dummy_hash, data.password)
+        valid = password_matches(user.password if user and user.password else dummy_hash, data.password)
         if not user or not valid:
             raise HTTPException(401, "Email or password is incorrect")
         return session_tokens(db, user)
@@ -92,7 +92,7 @@ def recover(data: Recover, request: Request, tasks: BackgroundTasks):
     if settings().smtp_host and settings().smtp_from:
         with transaction() as db:
             user = db.scalar(select(User).where(User.email == data.email.lower()))
-            if user:
+            if user and user.password:
                 token = issue_credential(db, "reset", timedelta(minutes=30), user_id=user.id)
                 tasks.add_task(send_link, user.email, "Reset your Relaydesk password", link_for("reset", token))
     return {"message": "If the account exists and email delivery is enabled, a reset link will arrive shortly."}

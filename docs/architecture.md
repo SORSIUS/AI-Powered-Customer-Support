@@ -49,6 +49,6 @@ The versioned API exposes /auth, /workspaces, /w/{workspaceId}, /public/{code}, 
 - [x] Phase 3. Ingestion, document lifecycle and semantic retrieval. Verified with a real PDF, MiniLM embeddings and the Chroma HTTP server.
 - [x] Phase 4. LangGraph, permissioned tools, tickets and escalation. Verified through an OpenAI-compatible HTTP fixture. A credentials-backed provider run remains pending.
 - [x] Phase 5. Staff dashboard, public chat and embed. Browser integration and screenshot capture are included.
-- [x] Phase 6. Expo staff and customer experiences. Android and iOS JavaScript bundles generated. Native installation and push delivery remain pending.
-- [ ] Phase 7. Local REST, WebSocket and isolation tests are implemented. Production and physical-device synchronization checks remain pending.
-- [ ] Phase 8. Compose, EAS and demo scripts are ready. Public deployment, an installable Android build and the demo recording remain pending.
+- [x] Phase 6. Expo staff and customer experiences. Android and iOS JavaScript bundles generated. Google sign-in is implemented for both clients.
+- [ ] Phase 7. Local checks passed against PostgreSQL, Chroma and MiniLM, including browser onboarding, Google callback handling, and live ticket updates. Live Groq and Google sign-in, installed-device synchronization, and push delivery remain pending.
+- [ ] Phase 8. Compose, EAS and demo scripts are ready. GitHub publication follows successful Phase 7 verification. Public deployment, the release APK and the demo recording remain pending.

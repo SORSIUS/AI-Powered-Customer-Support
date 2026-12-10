@@ -98,6 +98,9 @@ def deliver_push(db, notification):
     notification.attempts += 1
     access = settings().expo_push_access_token
     headers = {"Authorization": f"Bearer {access}"} if access else {}
+    accepted = 0
+    rejected = 0
+    retryable = False
     try:
         for start in range(0, len(devices), 100):
             batch = devices[start:start + 100]
@@ -108,11 +111,34 @@ def deliver_push(db, notification):
                 for device in batch
             ])
             response.raise_for_status()
-            for device, result in zip(batch, response.json().get("data", [])):
-                if result.get("details", {}).get("error") == "DeviceNotRegistered":
+            payload = response.json()
+            results = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(results, list) or len(results) != len(batch):
+                raise ValueError("Unexpected Expo Push response")
+            for device, result in zip(batch, results, strict=True):
+                if not isinstance(result, dict):
+                    raise ValueError("Invalid Expo push ticket")
+                if result.get("status") == "ok":
+                    accepted += 1
+                    continue
+                rejected += 1
+                details = result.get("details")
+                error = details.get("error") if isinstance(details, dict) else None
+                if error == "DeviceNotRegistered":
                     db.delete(device)
-        notification.push_status = "submitted"
-    except (httpx.HTTPError, ValueError):
-        if notification.attempts >= 3:
-            notification.push_status = "failed"
+                elif error == "MessageRateExceeded":
+                    retryable = True
+    except httpx.HTTPStatusError as error:
+        retryable |= error.response.status_code == 429 or error.response.status_code >= 500
+        rejected += 1
         logger.warning("Push service request failed (%s)", notification.id)
+    except (httpx.RequestError, ValueError):
+        retryable = True
+        rejected += 1
+        logger.warning("Push service request failed (%s)", notification.id)
+
+    # Retrying an already accepted batch would send duplicate notifications.
+    if accepted:
+        notification.push_status = "partial" if rejected else "submitted"
+    elif not retryable or notification.attempts >= 3:
+        notification.push_status = "failed"

@@ -1,7 +1,36 @@
 import { mkdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
 test.use({ viewport: { width: 1440, height: 960 } })
+
+test('shows Google sign-in on both forms and exchanges a verifier-bound callback', async ({ page }) => {
+  let challenge = ''
+  const code = 'c'.repeat(54)
+  await page.route('**/api/v1/auth/google', route => route.fulfill({ json: { enabled: true } }))
+  await page.route('**/api/v1/auth/google/start', route => {
+    const body = route.request().postDataJSON()
+    expect(body.platform).toBe('web')
+    challenge = body.challenge
+    return route.fulfill({ json: { url: `/google/callback#code=${code}` } })
+  })
+  await page.route('**/api/v1/auth/google/exchange', route => {
+    const body = route.request().postDataJSON()
+    expect(body.code).toBe(code)
+    expect(createHash('sha256').update(body.verifier).digest('base64url')).toBe(challenge)
+    return route.fulfill({ json: {
+      access_token: 'browser-fixture-access', refresh_token: 'browser-fixture-refresh',
+      user: { id: 'fixture-user', name: 'Test User', email: 'test@example.com' },
+    } })
+  })
+  await page.route('**/api/v1/workspaces', route => route.fulfill({ json: [] }))
+  await page.goto('/login')
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+  await page.goto('/register')
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await expect(page.getByRole('heading', { name: 'Create a workspace' })).toBeVisible()
+  await expect(page).toHaveURL(/\/app$/)
+})
 
 test('onboards a business, updates public identity and creates a knowledge article', async ({ page, browser }) => {
   const stamp = Date.now()
