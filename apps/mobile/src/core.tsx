@@ -10,18 +10,43 @@ import { colors } from '@relaydesk/tokens'
 import { label, type Session, type Workspace, type Message, type Source } from '@relaydesk/types'
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || (__DEV__ ? 'http://localhost:8000' : '')
-export const AppContext = createContext<{ api: Api; session: Session | null; space: Workspace | null;
-  setSpace: (space: Workspace | null) => void; logout: () => Promise<void>; theme: string; setTheme: (mode: string) => void }>(null!)
+export type AppMode = 'customer' | 'business'
+export const AppContext = createContext<{
+  api: Api
+  session: Session | null
+  space: Workspace | null
+  setSpace: (space: Workspace | null) => void
+  mode: AppMode
+  setMode: (mode: AppMode) => void
+  logout: () => Promise<void>
+  theme: string
+  setTheme: (mode: string) => void
+}>(null!)
 export const useApp = () => useContext(AppContext)
 export const err = (error: unknown) => error instanceof Error ? error.message : 'The request failed. Try again.'
 
 export function useWorkspaceLive() {
-  const { session, space } = useApp()
+  const { session, space, mode } = useApp()
   const client = useQueryClient()
   useEffect(() => {
-    if (space && session && API_URL) return subscribe(API_URL, `/live/${space.id}`, session.access_token,
-      () => { void client.invalidateQueries({ queryKey: ['staff', session.user.id, space.id] }) })
-  }, [client, session, space])
+    if (mode === 'business' && space && session && API_URL) {
+      return subscribe(API_URL, `/live/${space.id}`, session.access_token, () => {
+        void client.invalidateQueries({ queryKey: ['staff', session.user.id, space.id] })
+      })
+    }
+  }, [client, mode, session, space])
+}
+
+export function useCustomerLive() {
+  const { session, mode } = useApp()
+  const client = useQueryClient()
+  useEffect(() => {
+    if (mode === 'customer' && session && API_URL) {
+      return subscribe(API_URL, '/customer/live', session.access_token, () => {
+        void client.invalidateQueries({ queryKey: ['customer', session.user.id] })
+      })
+    }
+  }, [client, mode, session])
 }
 
 export function usePalette() {
@@ -50,6 +75,16 @@ export function useScoped<T>(path: string, { live = true, enabled = true } = {})
     queryFn: () => api.json<T>(`/w/${space!.id}${path}`), refetchInterval: live ? 4000 : false })
 }
 
+export function useCustomerScoped<T>(path: string, { live = true, enabled = true } = {}) {
+  const { api, session } = useApp()
+  return useQuery({
+    queryKey: ['customer', session?.user.id, path],
+    enabled: !!session && enabled,
+    queryFn: () => api.json<T>(`/customer${path}`),
+    refetchInterval: live ? 4500 : false,
+  })
+}
+
 export function useActions() {
   const { api, space, session } = useApp()
   const client = useQueryClient()
@@ -59,6 +94,22 @@ export function useActions() {
     try {
       const result = await api.json<T>(`/w/${space!.id}${path}`, { method, body })
       await client.invalidateQueries({ queryKey: ['staff', session?.user.id, space?.id] })
+      return { result }
+    } catch (error) { Alert.alert('Request failed', err(error)); return null }
+    finally { setBusy(false) }
+  }
+  return { go, busy }
+}
+
+export function useCustomerActions() {
+  const { api, session } = useApp()
+  const client = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  async function go<T>(path: string, method: Method, body?: unknown) {
+    setBusy(true)
+    try {
+      const result = await api.json<T>(`/customer${path}`, { method, body })
+      await client.invalidateQueries({ queryKey: ['customer', session?.user.id] })
       return { result }
     } catch (error) { Alert.alert('Request failed', err(error)); return null }
     finally { setBusy(false) }

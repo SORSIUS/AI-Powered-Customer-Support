@@ -5,8 +5,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from .config import settings
-from .models import Activity, Device, Escalation, Member, Notification, Preference, Ticket
+from .models import Activity, AuditLog, Device, Escalation, Member, Notification, Preference, Ticket
 from .schemas import Status
+from .security import ticket_reference
 
 logger = logging.getLogger(__name__)
 ACTIVE = tuple(status for status in Status if status not in (Status.resolved, Status.closed))
@@ -26,7 +27,11 @@ def view(row, *fields):
 
 
 def ticket_view(row):
-    return view(row, "conversation_id", "title", "description", "category", "priority", "status", "assignee_id")
+    return {
+        **view(row, "conversation_id", "customer_user_id", "title", "description", "category",
+               "priority", "status", "assignee_id", "satisfaction_rating", "satisfaction_comment"),
+        "reference": ticket_reference(row.id),
+    }
 
 
 def message_view(row):
@@ -34,13 +39,40 @@ def message_view(row):
 
 
 def conversation_view(row):
-    return view(row, "customer_name", "customer_email", "mode", "unread", "outcome")
+    return view(row, "customer_user_id", "customer_name", "customer_email", "channel", "subject", "mode", "unread", "outcome")
 
 
-def notify(db, tenant, kind, title, resource, *, user_id=None):
+def call_view(row):
+    return view(
+        row, "customer_user_id", "customer_name", "customer_email", "customer_phone",
+        "conversation_id", "ticket_id", "topic", "notes", "preferred_time",
+        "scheduled_at", "meeting_url", "status", "assigned_agent_id", "resolution_notes",
+    )
+
+
+def notify(db, tenant, kind, title, resource, *, user_id=None, link=""):
     users = [user_id] if user_id else db.scalars(select(Member.user_id).where(Member.tenant_id == tenant))
     for recipient in users:
-        db.add(Notification(tenant_id=tenant, user_id=recipient, kind=kind, title=title, resource_id=resource))
+        db.add(Notification(
+            tenant_id=tenant, user_id=recipient, audience="staff",
+            kind=kind, title=title, resource_id=resource, link=link,
+        ))
+
+
+def notify_customer(db, tenant, customer_user_id, kind, title, resource, *, link=""):
+    if not customer_user_id:
+        return
+    db.add(Notification(
+        tenant_id=tenant, user_id=customer_user_id, audience="customer",
+        kind=kind, title=title, resource_id=resource, link=link, push_status="skipped",
+    ))
+
+
+def audit(db, tenant, actor_id, action, target_type, target_id="", summary=""):
+    db.add(AuditLog(
+        tenant_id=tenant, actor_id=actor_id, action=action,
+        target_type=target_type, target_id=target_id, summary=summary,
+    ))
 
 
 def activity(db, ticket, actor, kind, body):
@@ -65,12 +97,20 @@ def create_ticket(db, conversation, data, *, actor="customer"):
     existing = duplicate(db, conversation, data.category)
     if existing:
         return existing, True
-    ticket = Ticket(tenant_id=conversation.tenant_id, conversation_id=conversation.id, **data.model_dump())
+    ticket = Ticket(
+        tenant_id=conversation.tenant_id,
+        conversation_id=conversation.id,
+        customer_user_id=conversation.customer_user_id,
+        **data.model_dump(),
+    )
     db.add(ticket)
     db.flush()
     activity(db, ticket, actor, "created", "Customer confirmed ticket creation" if actor == "customer" else "Staff created the ticket")
     notify(db, ticket.tenant_id, "urgent_ticket" if ticket.priority == "urgent" else "new_ticket",
            "Urgent support ticket" if ticket.priority == "urgent" else "New support ticket", ticket.id)
+    notify_customer(db, ticket.tenant_id, ticket.customer_user_id, "ticket_created",
+                    f"Ticket {ticket_reference(ticket.id)} opened: {ticket.title[:90]}", ticket.id,
+                    link=f"/customer/tickets/{ticket.id}")
     conversation.outcome = "ticket"
     return ticket, False
 
@@ -85,9 +125,15 @@ def escalate(db, conversation, ticket, reason, summary):
     ticket.status = Status.escalated
     conversation.mode, conversation.outcome = "human", "escalated"
     activity(db, ticket, "customer", "escalated", reason)
+    notify_customer(db, ticket.tenant_id, ticket.customer_user_id, "escalation",
+                    f"Human agent requested for {ticket_reference(ticket.id)}", ticket.id,
+                    link=f"/customer/tickets/{ticket.id}")
 
 
 def deliver_push(db, notification):
+    if notification.audience != "staff":
+        notification.push_status = "skipped"
+        return
     preference = db.scalar(select(Preference).where(Preference.tenant_id == notification.tenant_id,
                                                    Preference.user_id == notification.user_id))
     devices = list(db.scalars(select(Device).where(Device.tenant_id == notification.tenant_id,

@@ -1,0 +1,26 @@
+# Include the npm workspace tree needed to build apps/mobile.
+**/.env
+**/.env.*
+**/google-services.json
+**/firebase-service-account.json
+**/credentials.json
+**/*.jks
+**/*.p12
+**/node_modules/
+**/dist/
+**/.expo/
+**/.cache/
+**/__pycache__/
+.deps/
+.chroma/
+.pw/
+.venv/
+.pytest_cache/
+.vscode/
+.git/
+backend/
+docs/
+infrastructure/
+tests/
+test-results/
+AI Customer Support Agent for Businesses.md

@@ -13,4 +13,4 @@ COPY migrations ./migrations
 COPY app ./app
 USER relay
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"*\" --ws-max-size 2048 --no-access-log"]

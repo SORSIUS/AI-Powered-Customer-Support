@@ -1162,3 +1162,69 @@ summary {
     white-space: nowrap;
   }
 }
+
+.directory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+}
+.directory-card {
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  border-top: 4px solid var(--brand-accent, var(--teal));
+}
+.biz-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+.intent-picker {
+  display: grid;
+  gap: 8px;
+}
+.intent-option {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--background);
+}
+.intent-option:hover {
+  border-color: var(--teal);
+}
+.intent-option.active {
+  border-color: var(--teal);
+  background: var(--tealLight);
+}
+.intent-option small {
+  color: var(--muted);
+  font-weight: 500;
+}
+.pill-count {
+  margin-left: auto;
+  background: var(--coral);
+  color: white;
+  border-radius: 10px;
+  padding: 1px 7px;
+  font-size: 11px;
+}
+.nav-foot-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 9px;
+  border-radius: 9px;
+  color: #c5d4cd;
+  font-size: 13px;
+  font-weight: 600;
+}
+.nav-foot-link:hover {
+  background: #2a3c34;
+  color: #c0f4df;
+  text-decoration: none;
+}

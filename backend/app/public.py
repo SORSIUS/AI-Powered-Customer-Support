@@ -1,32 +1,78 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .agents import AgentRun
 from .db import set_tenant, transaction
-from .models import Conversation, Message, Ticket, now
+from .models import Business, Conversation, Message, Ticket, now
 from .rag import load_upload
 from .schemas import Chat, Guest
-from .security import bearer, business_by_code, claims, limit, sign
+from .security import bearer, business_by_code, claims, limit, require_support_channel, sign, ticket_reference
+from .storage import store_blob
 from .support import customer_ticket, message_view, notify
 from .workspace import assistant_for, download, timeline
 
-router = APIRouter(prefix="/public/{code}", tags=["Customer support"])
+router = APIRouter(prefix="/public", tags=["Customer support"])
 
 
-@router.get("")
+def public_directory_card(business: Business) -> dict:
+    return {
+        "id": business.id,
+        "code": business.code,
+        "name": business.name,
+        "category": business.category,
+        "description": business.description,
+        "logo_url": business.logo_url,
+        "accent": business.accent,
+        "email": business.email,
+        "phone": business.phone,
+        "website_url": business.website_url,
+        "support_hours": business.support_hours,
+        "verified": business.verified,
+        "channels": business.channels or {"chat": True, "tickets": True, "calls": True, "ai": True},
+    }
+
+
+@router.get("/businesses")
+def list_public_businesses(
+    q: str = Query("", max_length=120),
+    category: str = Query("", max_length=64),
+    offset: int = Query(0, ge=0),
+):
+    with transaction() as db:
+        statement = select(Business).where(Business.visibility == "public")
+        if category:
+            statement = statement.where(Business.category == category)
+        if q.strip():
+            term = q.strip()
+            statement = statement.where(
+                or_(
+                    Business.name.icontains(term, autoescape=True),
+                    Business.description.icontains(term, autoescape=True),
+                    Business.category.icontains(term, autoescape=True),
+                    Business.code.icontains(term, autoescape=True),
+                )
+            )
+        rows = db.scalars(statement.order_by(Business.verified.desc(), Business.name).offset(offset).limit(60))
+        return [public_directory_card(row) for row in rows]
+
+
+@router.get("/{code}")
 def public_business(code: str):
     with transaction() as db:
         business = business_by_code(db, code)
         set_tenant(db, business.id)
         assistant = assistant_for(db, business.id)
-        return {"name": business.name, "description": business.description, "logo_url": business.logo_url,
-                "accent": business.accent, "assistant": assistant.name, "welcome": assistant.welcome,
-                "suggestions": assistant.suggestions}
+        return {
+            **public_directory_card(business),
+            "assistant": assistant.name,
+            "welcome": assistant.welcome,
+            "suggestions": assistant.suggestions,
+        }
 
 
-@router.post("/conversations", status_code=201)
+@router.post("/{code}/conversations", status_code=201)
 def start_conversation(code: str, data: Guest, request: Request):
     limit(request, "guest-create", 12)
     with transaction() as db:
@@ -40,7 +86,7 @@ def start_conversation(code: str, data: Guest, request: Request):
 
 def guest_claims(code: str, auth=Depends(bearer)):
     token = claims(auth, "guest")
-    if token.get("code") != code:
+    if token.get("code") != code.strip().lower():
         raise HTTPException(404, "Conversation not found")
     return token
 
@@ -54,27 +100,33 @@ def guest_conversation(db, token, lock=False):
     return row
 
 
-@router.get("/conversation")
+@router.get("/{code}/conversation")
 def history(offset: int = Query(0, ge=0), token=Depends(guest_claims)):
     tenant = token["tenant"]
     with transaction(tenant) as db:
         row = guest_conversation(db, token)
         rows = db.scalars(select(Ticket).where(Ticket.tenant_id == tenant, Ticket.conversation_id == row.id)
                           .order_by(Ticket.updated_at.desc()).limit(50))
-        return {"mode": row.mode, "messages": timeline(db, tenant, row.id, offset),
-                "tickets": [{"id": t.id, "title": t.title, "status": t.status} for t in rows]}
+        return {
+            "mode": row.mode,
+            "messages": timeline(db, tenant, row.id, offset),
+            "tickets": [
+                {"id": t.id, "reference": ticket_reference(t.id), "title": t.title, "status": t.status}
+                for t in rows
+            ],
+        }
 
 
-@router.get("/tickets/{ticket_id}")
+@router.get("/{code}/tickets/{ticket_id}")
 def ticket_status(ticket_id: str, token=Depends(guest_claims)):
     with transaction(token["tenant"]) as db:
         row = customer_ticket(db, token["tenant"], token["sub"], ticket_id)
         if not row:
             raise HTTPException(404, "Ticket not found in this conversation")
-        return {"id": row.id, "title": row.title, "status": row.status}
+        return {"id": row.id, "reference": ticket_reference(row.id), "title": row.title, "status": row.status}
 
 
-@router.post("/conversation/outcome", status_code=204)
+@router.post("/{code}/conversation/outcome", status_code=204)
 def outcome(token=Depends(guest_claims)):
     with transaction(token["tenant"]) as db:
         row = guest_conversation(db, token, lock=True)
@@ -83,12 +135,14 @@ def outcome(token=Depends(guest_claims)):
         row.outcome = "grounded"
 
 
-@router.post("/conversation/messages")
+@router.post("/{code}/conversation/messages")
 def chat(data: Chat, request: Request, token=Depends(guest_claims)):
     limit(request, "chat-ip", 25)
     limit(request, "chat", 8, subject=token["sub"])
     tenant = token["tenant"]
     with transaction(tenant) as db:
+        if data.action == "create_ticket":
+            require_support_channel(db.get(Business, tenant), "tickets")
         row = guest_conversation(db, token, lock=True)
         context = timeline(db, tenant, row.id)[-10:]
         history = [{"role": item["role"], "body": item["body"][:1600]} for item in context]
@@ -106,14 +160,26 @@ def chat(data: Chat, request: Request, token=Depends(guest_claims)):
         return result
 
 
-@router.post("/conversation/attachments", status_code=201)
+@router.post("/{code}/conversation/attachments", status_code=201)
 def attach(request: Request, file: UploadFile = File(...), token=Depends(guest_claims)):
     limit(request, "guest-attachments", 10, subject=token["sub"])
     with transaction(token["tenant"]) as db:
         row = guest_conversation(db, token, lock=True)
-        name, _, data = load_upload(file, attachment=True)
-        message = Message(tenant_id=row.tenant_id, conversation_id=row.id, role="customer", body=name,
-                          attachment_name=name, attachment=data)
+        name, kind, data = load_upload(file, attachment=True)
+        stored = store_blob(row.tenant_id, "attachments", kind, data)
+        message = Message(
+            tenant_id=row.tenant_id,
+            conversation_id=row.id,
+            role="customer",
+            body=name,
+            attachment_name=name,
+            attachment=stored["data"],
+            storage_provider=stored["storage_provider"],
+            storage_key=stored["storage_key"],
+            mime_type=stored["mime_type"],
+            file_size=stored["file_size"],
+            checksum=stored["checksum"],
+        )
         row.unread, row.updated_at = True, now()
         notify(db, row.tenant_id, "new_message", "Customer sent an attachment", row.id)
         db.add(message)
@@ -121,7 +187,7 @@ def attach(request: Request, file: UploadFile = File(...), token=Depends(guest_c
         return message_view(message)
 
 
-@router.get("/conversation/attachments/{message_id}")
+@router.get("/{code}/conversation/attachments/{message_id}")
 def attachment(message_id: str, token=Depends(guest_claims)):
     with transaction(token["tenant"]) as db:
         return download(db, token["tenant"], token["sub"], message_id)

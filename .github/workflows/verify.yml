@@ -31,6 +31,10 @@ jobs:
           psql -h localhost -U bootstrap -d postgres -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE relay LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'ci-password'" \
             -c 'CREATE DATABASE relay_ci OWNER relay'
+      - run: alembic upgrade head
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://relay:ci-password@localhost:5432/relay_ci
       - run: pytest -q
         working-directory: backend
   clients:

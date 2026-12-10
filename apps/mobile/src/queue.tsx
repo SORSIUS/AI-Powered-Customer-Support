@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Alert, ScrollView, View } from 'react-native'
-import { categories, label, priorities, statuses, type Conversation, type ConversationDetail, type Escalation, type Member,
+import { callStatuses, categories, label, priorities, statuses, ticketRef, type CallRequest, type Conversation, type ConversationDetail, type CustomerCRMDetail, type CustomerRecord, type Escalation, type Member,
   type Message, type Overview, type Ticket, type TicketDetail } from '@relaydesk/types'
 import { Button, Card, Chips, confirm, err, Field, Messages, openAttachment, Page, Paragraph, Pending, pickFile, styles, Title, useActions, useApp, useScoped } from './core'
 
-export type Detail = { name: 'Ticket' | 'Conversation' | 'Article'; id: string } | { name: 'Assistant' | 'Alerts' | 'Escalations' | 'Customer' }
+export type Detail =
+  | { name: 'Ticket' | 'Conversation' | 'Article' | 'CustomerCRM'; id: string }
+  | { name: 'Assistant' | 'Alerts' | 'Escalations' | 'Customer' | 'Customers' | 'Calls' }
 type Open = (detail: Detail) => void
 
 export function Home({ open }: { open: Open }) {
@@ -20,6 +22,8 @@ export function Home({ open }: { open: Open }) {
       <Card><Paragraph type="small">Escalations</Paragraph><Paragraph type="large">{data.statuses.escalated || 0}</Paragraph></Card>
     </View>
     <View style={styles.row}><Button title="Escalations" secondary onPress={() => open({ name: 'Escalations' })}/>
+      <Button title="Customers" secondary onPress={() => open({ name: 'Customers' })}/>
+      <Button title="Calls" secondary onPress={() => open({ name: 'Calls' })}/>
       <Button title="Test assistant" secondary onPress={() => open({ name: 'Assistant' })}/>
       <Button title="Notifications" secondary onPress={() => open({ name: 'Alerts' })}/></View>
     <Paragraph type="heading">Urgent tickets</Paragraph>
@@ -37,7 +41,7 @@ export function Home({ open }: { open: Open }) {
 
 function TicketCard({ ticket, open }: { ticket: Ticket; open: Open }) {
   return <Card accent={ticket.priority === 'urgent'} onPress={() => open({ name: 'Ticket', id: ticket.id })}>
-    <Paragraph type="heading">{ticket.title}</Paragraph><Paragraph type="small">{label(ticket.priority)} · {label(ticket.status)} · {ticket.category}</Paragraph>
+    <Paragraph type="heading">{ticketRef(ticket)} · {ticket.title}</Paragraph><Paragraph type="small">{label(ticket.priority)} · {label(ticket.status)} · {ticket.category}</Paragraph>
   </Card>
 }
 
@@ -73,7 +77,7 @@ export function TicketScreen({ id, open }: { id: string; open: Open }) {
   const patch = (body: unknown) => { if (!busy) void go(path, 'PATCH', body) }
   return <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}>
     {ticket ? <><Title>{ticket.title}</Title><Paragraph>{ticket.description}</Paragraph>
-      <Paragraph type="small">{ticket.category} · #{ticket.id.slice(0, 8)}</Paragraph>
+      <Paragraph type="small">{ticketRef(ticket)} · {ticket.category} · ID {ticket.id}</Paragraph>
       <Button title={`Open conversation with ${ticket.customer.customer_name}`} secondary onPress={() => open({ name: 'Conversation', id: ticket.conversation_id })}/>
       <Chips options={['details', 'activity', 'escalation']} value={section} onChange={setSection}/>
       {section === 'details' && <>
@@ -191,4 +195,78 @@ export function EscalationScreen({ open }: { open: Open }) {
         {!item.resolved && <Button title="Resolve" disabled={busy} onPress={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' })}/>}</View>
     </Card>) : <Card><Paragraph>No escalations yet.</Paragraph></Card> : <Pending error={data.error}/>}
   </Page>
+}
+
+export function CustomersScreen({ open }: { open: Open }) {
+  const [q, setQ] = useState('')
+  const data = useScoped<CustomerRecord[]>(`/customers?${new URLSearchParams(q ? { q } : {})}`)
+  return (
+    <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}>
+      <Title>Customers</Title>
+      <Field label="Search customers" value={q} onChangeText={setQ} maxLength={120}/>
+      {data.data ? data.data.length ? data.data.map(c => (
+        <Card key={c.customer_key} onPress={() => open({ name: 'CustomerCRM', id: c.customer_key })}>
+          <Paragraph type="heading">{c.name}</Paragraph>
+          <Paragraph type="small">{c.email || 'Guest'} · {c.ticket_count} tickets · {c.conversation_count} chats</Paragraph>
+        </Card>
+      )) : <Card><Paragraph>No customer interactions yet.</Paragraph></Card> : <Pending error={data.error}/>}
+    </Page>
+  )
+}
+
+export function CustomerDetailScreen({ id, open }: { id: string; open: Open }) {
+  const detail = useScoped<CustomerCRMDetail>(`/customers/${encodeURIComponent(id)}`)
+  const { go, busy } = useActions()
+  const [note, setNote] = useState('')
+  const d = detail.data
+  return (
+    <Page refresh={() => void detail.refetch()} refreshing={detail.isRefetching}>
+      {d ? (
+        <>
+          <Title>{d.customer.name}</Title>
+          <Paragraph type="small">{d.customer.email || 'Guest customer'}</Paragraph>
+          <Paragraph type="heading">Tickets ({d.tickets.length})</Paragraph>
+          {d.tickets.map(t => (
+            <Card key={t.id} onPress={() => open({ name: 'Ticket', id: t.id })}>
+              <Paragraph>{ticketRef(t)} · {t.title}</Paragraph>
+              <Paragraph type="small">{label(t.status)}</Paragraph>
+            </Card>
+          ))}
+          <Paragraph type="heading">Internal CRM Notes</Paragraph>
+          <Card>
+            <Field label="Add internal note" value={note} onChangeText={setNote} multiline maxLength={4000}/>
+            <Button title="Save note" disabled={busy || !note.trim()} onPress={async () => {
+              if (await go(`/customers/${encodeURIComponent(id)}/notes`, 'POST', { body: note })) setNote('')
+            }}/>
+          </Card>
+          {d.notes.map(n => (
+            <Card key={n.id}>
+              <Paragraph type="small">{new Date(n.created_at).toLocaleString()}</Paragraph>
+              <Paragraph>{n.body}</Paragraph>
+            </Card>
+          ))}
+        </>
+      ) : <Pending error={detail.error} retry={() => void detail.refetch()}/>}
+    </Page>
+  )
+}
+
+export function CallsScreen() {
+  const data = useScoped<CallRequest[]>('/calls')
+  const { go, busy } = useActions()
+  return (
+    <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}>
+      <Title>Support calls</Title>
+      {data.data ? data.data.length ? data.data.map(call => (
+        <Card key={call.id}>
+          <Paragraph type="heading">{call.topic}</Paragraph>
+          <Paragraph type="small">{call.customer_name} · {label(call.status)}</Paragraph>
+          {!!call.preferred_time && <Paragraph type="small">Preferred: {call.preferred_time}</Paragraph>}
+          <Chips options={callStatuses} value={call.status} onChange={status => {
+            if (!busy) void go(`/calls/${call.id}`, 'PATCH', { status })
+          }}/>
+        </Card>
+      )) : <Card><Paragraph>No call requests yet.</Paragraph></Card> : <Pending error={data.error}/>}
+    </Page>
+  )
 }

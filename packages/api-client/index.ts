@@ -40,11 +40,27 @@ export class Api {
     this.onSession(session)
   }
 
+  async restoreCookieSession(): Promise<Session | null> {
+    try {
+      const next = await this.json<Session>('/auth/refresh', { method: 'POST', body: {}, token: null })
+      this.setSession(next)
+      return next
+    } catch {
+      return null
+    }
+  }
+
   async logout() {
     if (this.rotation) await this.rotation.catch(() => null)
     const current = this.session
     this.setSession(null)
-    if (current) await this.json('/auth/logout', { method: 'POST', body: { token: current.refresh_token }, token: null })
+    if (current) {
+      await this.json('/auth/logout', {
+        method: 'POST',
+        body: current.refresh_token ? { token: current.refresh_token } : {},
+        token: null,
+      })
+    }
   }
 
   updateUser(user: User) {
@@ -54,7 +70,9 @@ export class Api {
   private async refresh(previous: Session) {
     if (!this.rotation) {
       this.rotation = this.json<Session>('/auth/refresh', {
-        method: 'POST', body: { token: previous.refresh_token }, token: null,
+        method: 'POST',
+        body: previous.refresh_token ? { token: previous.refresh_token } : {},
+        token: null,
       }).then(next => {
         if (this.session !== previous) return this.session
         this.setSession(next)
@@ -77,7 +95,11 @@ export class Api {
       if (options.body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
       const body = multipart ? options.body as FormData : JSON.stringify(options.body)
       return fetch(`${this.base.replace(/\/$/, '')}/api/v1${path}`, {
-        method: options.method ?? 'GET', headers, body, signal: options.signal,
+        method: options.method ?? 'GET',
+        headers,
+        body,
+        credentials: 'include',
+        signal: options.signal,
       })
     }
     let response = await send(token)

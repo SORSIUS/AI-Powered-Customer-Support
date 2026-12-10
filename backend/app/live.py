@@ -11,10 +11,11 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
-from .config import settings
+from .config import normalize_database_url, settings
 from .db import transaction
 from .models import Conversation, Member
 from .security import claims, staff_id
+from .worker import run as run_worker
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -28,7 +29,7 @@ def publish(channel, resource):
 
 
 def listen(loop, stopped):
-    url = make_url(settings().database_url)
+    url = make_url(normalize_database_url(settings().database_url))
     if url.get_backend_name() != "postgresql":
         return
     dsn = url.set(drivername="postgresql").render_as_string(hide_password=False)
@@ -37,6 +38,7 @@ def listen(loop, stopped):
             with psycopg.connect(dsn, autocommit=True, connect_timeout=5) as conn:
                 conn.execute("LISTEN relay_change")
                 conn.execute("LISTEN relay_chat")
+                conn.execute("LISTEN relay_customer")
                 while not stopped.is_set():
                     for notice in conn.notifies(timeout=1):
                         loop.call_soon_threadsafe(publish, notice.channel, notice.payload)
@@ -49,11 +51,16 @@ def listen(loop, stopped):
 async def lifespan(_):
     stopped = Event()
     listener = asyncio.create_task(asyncio.to_thread(listen, asyncio.get_running_loop(), stopped))
+    embedded = None
+    if settings().embedded_worker:
+        embedded = asyncio.create_task(asyncio.to_thread(run_worker, stopped))
     try:
         yield
     finally:
         stopped.set()
         await listener
+        if embedded is not None:
+            await embedded
 
 
 def verify_staff(tenant, token):
@@ -75,6 +82,11 @@ def verify_guest(code, token):
                       Conversation.id == guest["sub"], Conversation.mode != "preview")):
             raise HTTPException(404, "Conversation not found")
     return f"relay_chat:{guest['sub']}"
+
+
+def verify_customer(_, token):
+    identity = staff_id(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+    return f"relay_customer:{identity}"
 
 
 async def stream(websocket, verify, scope):
@@ -131,3 +143,8 @@ async def staff_live(websocket: WebSocket, workspace_id: str):
 @router.websocket("/public/{code}/live")
 async def guest_live(websocket: WebSocket, code: str):
     await stream(websocket, verify_guest, code)
+
+
+@router.websocket("/customer/live")
+async def customer_live(websocket: WebSocket):
+    await stream(websocket, verify_customer, "customer")

@@ -1,5 +1,6 @@
 import hashlib
 import io
+import math
 import re
 import zipfile
 from functools import lru_cache
@@ -14,12 +15,29 @@ from sqlalchemy import select
 
 from .config import settings
 from .models import Chunk, Document, VectorCleanup
+from .storage import queue_blob_cleanup, read_blob, store_blob
 
 
 MAX_FILE = 10 * 1024 * 1024
 MAX_PAGES = 250
 MAX_TEXT = 600_000
 VECTOR_BATCH = 48
+
+
+def resolve_vector_backend() -> str:
+    config = settings()
+    if config.vector_backend == "chroma":
+        return "chroma"
+    if config.vector_backend == "postgres":
+        return "postgres"
+    return "chroma" if config.chroma_url.strip() else "postgres"
+
+
+def active_embedding_model() -> str:
+    config = settings()
+    if config.embedding_provider == "minilm":
+        return "minilm-l6-v2"
+    return config.embedding_model
 
 
 def load_upload(file: UploadFile, *, attachment=False):
@@ -112,7 +130,10 @@ def embedding_client():
 
 @lru_cache
 def local_embedding_model():
-    from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
+    try:
+        from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
+    except ImportError as error:
+        raise RuntimeError("Local MiniLM embeddings require onnxruntime or set EMBEDDING_PROVIDER=openai") from error
 
     model = ONNXMiniLM_L6_V2()
     model.DOWNLOAD_PATH = Path(settings().embedding_cache_dir)
@@ -127,54 +148,108 @@ def embed(texts):
     return [entry.embedding for entry in sorted(result.data, key=lambda entry: entry.index)]
 
 
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return -1.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return -1.0
+    return dot / (na * nb)
+
+
 def stage_document(db, tenant, name, kind, data, existing=None):
+    stored = store_blob(tenant, "documents", kind, data)
     if existing is None:
-        existing = Document(tenant_id=tenant, name=name, kind=kind, data=data)
+        existing = Document(
+            tenant_id=tenant,
+            name=name,
+            kind=kind,
+            data=stored["data"],
+            storage_provider=stored["storage_provider"],
+            storage_key=stored["storage_key"],
+            mime_type=stored["mime_type"],
+            file_size=stored["file_size"],
+            checksum=stored["checksum"],
+        )
         db.add(existing)
     else:
         prior = existing.revision
-        existing.name, existing.kind, existing.data = name, kind, data
+        old_provider, old_key = existing.storage_provider, existing.storage_key
+        existing.name, existing.kind, existing.data = name, kind, stored["data"]
+        existing.storage_provider = stored["storage_provider"]
+        existing.storage_key = stored["storage_key"]
+        existing.mime_type = stored["mime_type"]
+        existing.file_size = stored["file_size"]
+        existing.checksum = stored["checksum"]
         existing.revision += 1
         existing.status, existing.error = "pending", ""
         if prior != existing.indexed_revision:
             db.add(VectorCleanup(tenant_id=tenant, document_id=existing.id, revision=prior))
+        if old_key != stored["storage_key"]:
+            queue_blob_cleanup(db, tenant, old_provider, old_key)
     db.flush()
     return existing
 
 
+def document_bytes(document: Document) -> bytes:
+    return read_blob(document.storage_provider, document.storage_key, document.data)
+
+
 def ingest(db, document):
     config = settings()
-    pages = extract(document.kind, document.data)
+    raw = document_bytes(document)
+    pages = extract(document.kind, raw)
     if sum(len(text) for _, text in pages) > MAX_TEXT:
         raise ValueError("Extracted text exceeds the limit")
     pieces = [(page, part) for page, text in pages
               for part in split_text(text, config.chunk_size, config.chunk_overlap)]
     if not pieces:
         raise ValueError("No searchable text found. Scan-only PDFs require OCR first.")
-    vectors = collection(document.tenant_id)
+    backend = resolve_vector_backend()
+    model_name = active_embedding_model()
+    vectors = collection(document.tenant_id) if backend == "chroma" else None
     revision = document.revision
+    dim = None
     for start in range(0, len(pieces), VECTOR_BATCH):
         rows = []
         for position, (page, content) in enumerate(pieces[start:start + VECTOR_BATCH], start):
             identifier = hashlib.sha256(f"{document.id}:{revision}:{position}".encode()).hexdigest()[:32]
-            rows.append(Chunk(id=identifier, tenant_id=document.tenant_id, document_id=document.id,
-                              revision=revision, page=page, content=content))
+            rows.append(Chunk(
+                id=identifier,
+                tenant_id=document.tenant_id,
+                document_id=document.id,
+                revision=revision,
+                page=page,
+                content=content,
+                embedding_model=model_name,
+            ))
         values = embed([row.content for row in rows])
-        vectors.upsert(ids=[row.id for row in rows], embeddings=values, metadatas=[
-            {"document_id": document.id, "revision": revision} for _ in rows
-        ])
+        if values:
+            dim = len(values[0])
+        if backend == "chroma":
+            vectors.upsert(ids=[row.id for row in rows], embeddings=values, metadatas=[
+                {"document_id": document.id, "revision": revision, "tenant_id": document.tenant_id} for _ in rows
+            ])
+        else:
+            for row, vec in zip(rows, values, strict=True):
+                row.embedding = vec
         db.add_all(rows)
     if document.indexed_revision is not None and document.indexed_revision != revision:
         db.add(VectorCleanup(tenant_id=document.tenant_id, document_id=document.id,
                              revision=document.indexed_revision))
     document.indexed_revision, document.status, document.error = revision, "completed", ""
+    document.embedding_model = model_name
+    document.embedding_dim = dim
 
 
 def clean_vectors(db, job):
-    where = {"document_id": job.document_id}
-    if job.revision is not None:
-        where = {"$and": [where, {"revision": job.revision}]}
-    collection(job.tenant_id).delete(where=where)
+    if resolve_vector_backend() == "chroma":
+        where = {"document_id": job.document_id}
+        if job.revision is not None:
+            where = {"$and": [where, {"revision": job.revision}]}
+        collection(job.tenant_id).delete(where=where)
     if job.revision is not None:
         for row in db.scalars(select(Chunk).where(Chunk.tenant_id == job.tenant_id,
                                                    Chunk.document_id == job.document_id,
@@ -189,21 +264,38 @@ def retrieve(db, tenant, query):
                                                   Document.status == "completed").limit(1))
     if not ready:
         return []
-    matches = collection(tenant).query(
-        query_embeddings=embed([query]), n_results=config.retrieval_count * 4,
-        include=["distances"],
-    )
-    if not matches["ids"] or not matches["distances"]:
-        return []
-    scores = {key: 1 - distance for key, distance in zip(matches["ids"][0], matches["distances"][0])
-              if 1 - distance >= config.similarity_threshold}
-    if not scores:
-        return []
+    query_vec = embed([query])[0]
+    backend = resolve_vector_backend()
+    if backend == "chroma":
+        matches = collection(tenant).query(
+            query_embeddings=[query_vec], n_results=config.retrieval_count * 4,
+            include=["distances"],
+        )
+        if not matches["ids"] or not matches["distances"]:
+            return []
+        scores = {key: 1 - distance for key, distance in zip(matches["ids"][0], matches["distances"][0])
+                  if 1 - distance >= config.similarity_threshold}
+        if not scores:
+            return []
+        rows = db.execute(select(Chunk, Document.name).join(
+            Document, (Document.id == Chunk.document_id) & (Document.tenant_id == Chunk.tenant_id),
+        ).where(Chunk.tenant_id == tenant, Chunk.id.in_(scores), Chunk.revision == Document.indexed_revision,
+                Document.status == "completed"))
+        ordered = sorted(rows, key=lambda row: scores[row[0].id], reverse=True)
+        return [{"id": chunk.id, "document": name, "page": chunk.page,
+                 "text": chunk.content, "score": round(scores[chunk.id], 3)}
+                for chunk, name in ordered[:config.retrieval_count]]
+
     rows = db.execute(select(Chunk, Document.name).join(
         Document, (Document.id == Chunk.document_id) & (Document.tenant_id == Chunk.tenant_id),
-    ).where(Chunk.tenant_id == tenant, Chunk.id.in_(scores), Chunk.revision == Document.indexed_revision,
-            Document.status == "completed"))
-    ordered = sorted(rows, key=lambda row: scores[row[0].id], reverse=True)
+    ).where(Chunk.tenant_id == tenant, Chunk.revision == Document.indexed_revision,
+            Document.status == "completed", Chunk.embedding.is_not(None)))
+    scored = []
+    for chunk, name in rows:
+        score = _cosine(query_vec, chunk.embedding)
+        if score >= config.similarity_threshold:
+            scored.append((score, chunk, name))
+    scored.sort(key=lambda item: item[0], reverse=True)
     return [{"id": chunk.id, "document": name, "page": chunk.page,
-             "text": chunk.content, "score": round(scores[chunk.id], 3)}
-            for chunk, name in ordered[:config.retrieval_count]]
+             "text": chunk.content, "score": round(score, 3)}
+            for score, chunk, name in scored[:config.retrieval_count]]

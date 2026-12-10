@@ -1,6 +1,6 @@
 # Relaydesk
 
-Relaydesk helps small businesses answer support questions from their own documents and route unresolved issues to a human team. Customers use a public chat link or website embed. Staff use the React dashboard or the native Expo app to share a ticket queue, inbox and knowledge base.
+Relaydesk is a two-sided, multi-tenant AI customer support platform. Customers browse a public directory of verified businesses, chat with business-specific AI assistants, submit and track support tickets (`TKT-XXXX`), and request support calls from the Customer Portal (`/customer/*`) or Expo mobile app. Businesses manage customer relationships (CRM), tickets, conversations, call requests, team invitations, and isolated knowledge bases in their Business Dashboard (`/business/:slug/*`).
 
 ## Architecture
 
@@ -104,6 +104,12 @@ The first Google sign-in creates a Relaydesk account. Subsequent sign-ins use Go
 - Follow the [demo plan](docs/demo.md) for a live provider, physical device and production verification.
 
 ## Deployment
+
+### Render Blueprint (`render.yaml`)
+
+Deploy the complete platform (Managed PostgreSQL, FastAPI API with pre-deploy Alembic migrations, and React Static Site with same-origin `/api/*` rewrites and SPA routing) using `render.yaml`. See [DEPLOYMENT.md](DEPLOYMENT.md) for full Render configuration, Google OAuth 2.0 production setup, backup/recovery, and rollback instructions.
+
+### Docker Compose (Self-Hosted VM)
 
 An Ubuntu VM with Docker Compose can run the web app, API, worker, PostgreSQL and Chroma together. For example, create a DigitalOcean Droplet with your SSH key once you are ready to pay for hosting. Point a DNS name to the VM, open ports 80 and 443, and set `SITE_ADDRESS` to that hostname, `WEB_URL` to its HTTPS origin, and `ENVIRONMENT=production`. Keep PostgreSQL and Chroma on the private Compose network. Back up both data volumes and configure the provider credentials before sharing the public URL. [Create an Ubuntu Droplet](https://docs.digitalocean.com/products/droplets/how-to/create/)
 

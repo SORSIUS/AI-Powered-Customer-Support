@@ -252,7 +252,7 @@ def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch)
     turn = request(client, "POST", endpoint, token=customer, json={"body": issue["description"], "action": "create_ticket"})
     tickets = request(client, "GET", staff_a + "/tickets", token=alpha)
     ticket = tickets[0]["id"]
-    assert turn["status"] == "ticket" and ticket in turn["body"]
+    assert turn["status"] == "ticket" and turn["ticket_id"] == ticket and f"TKT-{ticket[-4:].upper()}" in turn["body"]
 
     request(client, "GET", public_a + f"/tickets/{ticket}", token=two["token"], expected=404)
     request(client, "GET", public_b + f"/tickets/{ticket}", token=customer, expected=404)
@@ -274,7 +274,7 @@ def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch)
                   ("escalate_to_human", issue), ("notify_support_agent", {})])
     turn = request(client, "POST", endpoint, token=customer,
                    json={"body": "Please help me get the right item", "action": "request_human"})
-    assert turn["status"] == "escalated" and ticket in turn["body"]
+    assert turn["status"] == "escalated" and turn["ticket_id"] == ticket and f"TKT-{ticket[-4:].upper()}" in turn["body"]
     escalations = request(client, "GET", staff_a + "/escalations", token=alpha)
     assert escalations[0]["summary"] == "Wrong item shipped"
     alerts = request(client, "GET", staff_a + "/notifications", token=alpha)
@@ -442,7 +442,7 @@ def test_live_provider_grounded_answer_and_ticket(client):
     escalations = request(client, "GET", staff + "/escalations", token=token)
     assert len(escalations) == 1
     ticket = escalations[0]["ticket"]
-    assert ticket["id"] in handoff["body"] and ticket["status"] == "escalated"
+    assert f"TKT-{ticket['id'][-4:].upper()}" in handoff["body"] and ticket["status"] == "escalated"
     alerts = request(client, "GET", staff + "/notifications", token=token)
     assert any(item["kind"] == "escalation" and item["resource_id"] == ticket["id"] for item in alerts)
     reply = "A support agent will help with the replacement."

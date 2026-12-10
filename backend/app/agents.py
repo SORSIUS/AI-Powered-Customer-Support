@@ -11,6 +11,7 @@ from .config import settings
 from .models import Execution, ToolCall
 from .rag import retrieve
 from .schemas import Assistant, Category, Chat, TicketDetails
+from .security import ticket_reference
 from .support import activity, create_ticket, customer_ticket, duplicate, escalate, notify
 
 
@@ -57,6 +58,8 @@ class State(TypedDict, total=False):
     body: str
     sources: list
     status: str
+    ticket_id: str
+    ticket_ref: str
 
 
 @lru_cache
@@ -228,12 +231,29 @@ class AgentRun:
                     "If no action was confirmed and there is no status request, do not use tools. Do not invent IDs or statuses.",
                     steps=steps)
         if self.request.action == "create_ticket" and self.ticket:
-            return {"body": f"Your support ticket is {self.ticket.id}. Its status is {self.ticket.status.replace('_', ' ')}.", "status": "ticket"}
+            ref = ticket_reference(self.ticket.id)
+            return {
+                "body": f"Your support ticket is {ref}. Its status is {self.ticket.status.replace('_', ' ')}.",
+                "status": "ticket",
+                "ticket_id": self.ticket.id,
+                "ticket_ref": ref,
+            }
         if self.customer_authorized and self.ticket:
+            ref = ticket_reference(self.ticket.id)
             if self.request.action == "update_ticket":
-                return {"body": f"Your update was added to ticket {self.ticket.id}.", "status": "ticket"}
-            return {"body": f"Ticket {self.ticket.id} is {self.ticket.status.replace('_', ' ')}.", "status": "ticket"}
-        return {"body": "To open a ticket, describe the issue and select Open ticket. To check one, provide the full ticket ID from this chat.", "status": "confirmation"}
+                return {
+                    "body": f"Your update was added to ticket {ref}.",
+                    "status": "ticket",
+                    "ticket_id": self.ticket.id,
+                    "ticket_ref": ref,
+                }
+            return {
+                "body": f"Ticket {ref} is {self.ticket.status.replace('_', ' ')}.",
+                "status": "ticket",
+                "ticket_id": self.ticket.id,
+                "ticket_ref": ref,
+            }
+        return {"body": "To open a ticket, describe the issue and select Open ticket. To check one, provide the ticket ID from this chat.", "status": "confirmation"}
 
     def escalation(self, _):
         if self.request.action != "request_human":
@@ -249,7 +269,13 @@ class AgentRun:
             if not self.notified:
                 self.notify(Empty())
                 self.log("notify_support_agent", "service_fallback")
-            return {"body": f"I’ve forwarded this conversation to support. Your ticket is {self.ticket.id}.", "status": "escalated"}
+            ref = ticket_reference(self.ticket.id)
+            return {
+                "body": f"I’ve forwarded this conversation to support. Your ticket is {ref}.",
+                "status": "escalated",
+                "ticket_id": self.ticket.id,
+                "ticket_ref": ref,
+            }
         return {"body": "Please describe what you need help with and select Request human again.", "status": "confirmation"}
 
     def invoke(self, specs, instructions, *, steps=()):
@@ -324,12 +350,23 @@ class AgentRun:
                 if not self.notified:
                     self.notify(Empty())
                     self.log("notify_support_agent", "service_fallback")
-                result = {"route": "escalation", "status": "escalated", "body":
-                          f"I’ve forwarded this conversation to support. Your ticket is {self.ticket.id}."}
+                ref = ticket_reference(self.ticket.id)
+                result = {
+                    "route": "escalation", "status": "escalated", "ticket_id": self.ticket.id, "ticket_ref": ref,
+                    "body": f"I’ve forwarded this conversation to support. Your ticket is {ref}.",
+                }
             elif self.ticket and self.request.action == "create_ticket":
-                result = {"route": "ticket", "status": "ticket", "body": f"Your support ticket is {self.ticket.id}."}
+                ref = ticket_reference(self.ticket.id)
+                result = {
+                    "route": "ticket", "status": "ticket", "ticket_id": self.ticket.id, "ticket_ref": ref,
+                    "body": f"Your support ticket is {ref}.",
+                }
             elif self.customer_authorized and self.ticket and self.request.action == "update_ticket":
-                result = {"route": "ticket", "status": "ticket", "body": f"Your update was added to ticket {self.ticket.id}."}
+                ref = ticket_reference(self.ticket.id)
+                result = {
+                    "route": "ticket", "status": "ticket", "ticket_id": self.ticket.id, "ticket_ref": ref,
+                    "body": f"Your update was added to ticket {ref}.",
+                }
             else:
                 result = {"route": "unknown", "status": "failed", "sources": [], "body":
                           "The assistant is temporarily unavailable. Please try again shortly."}

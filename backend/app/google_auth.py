@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field, TypeAdapter, ValidationError
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from .config import settings
 from .db import transaction
 from .models import User
-from .security import consume_credential, issue_credential, limit, session_tokens
+from .security import attach_auth_cookies, consume_credential, issue_credential, limit, session_tokens, validate_safe_next
 
 router = APIRouter(prefix="/auth/google", tags=["Authentication"])
 logger = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ MOBILE_REDIRECT = "relaydesk://oauth/google"
 class Start(BaseModel):
     platform: Literal["web", "mobile"]
     challenge: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    intent: Literal["customer", "create_business", "join_business"] = "customer"
+    next: str | None = Field(None, max_length=300)
 
 
 class Exchange(BaseModel):
@@ -43,7 +45,8 @@ def s256(verifier):
 
 @router.get("")
 def availability():
-    return {"enabled": bool(settings().google_client_id)}
+    config = settings()
+    return {"enabled": bool(config.google_client_id), "redirect_uri": config.google_redirect_uri or None}
 
 
 def configuration():
@@ -59,9 +62,15 @@ def start(data: Start, request: Request):
     limit(request, "google-start", 12)
     upstream_verifier = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
+    safe_next = validate_safe_next(data.next)
     with transaction() as db:
         state = issue_credential(db, "google_state", timedelta(minutes=10), payload={
-            **data.model_dump(), "nonce": nonce, "upstream_verifier": upstream_verifier,
+            "platform": data.platform,
+            "challenge": data.challenge,
+            "intent": data.intent,
+            "next": safe_next,
+            "nonce": nonce,
+            "upstream_verifier": upstream_verifier,
         })
     query = urlencode({
         "client_id": config.google_client_id, "redirect_uri": config.google_redirect_uri,
@@ -120,12 +129,15 @@ def callback(request: Request, state: Opaque, code: str = Query("", max_length=2
         return redirect(config, flow["platform"], error="provider")
     with transaction() as db:
         handoff = issue_credential(db, "google_login", timedelta(minutes=2), payload={
-            **profile, "challenge": flow["challenge"],
+            **profile,
+            "challenge": flow["challenge"],
+            "intent": flow.get("intent", "customer"),
+            "next": flow.get("next"),
         })
     return redirect(config, flow["platform"], code=handoff)
 
 
-def complete_login(data):
+def complete_login(data, response: Response):
     with transaction() as db:
         profile = consume_credential(db, data.code, "google_login").payload
         if not secrets.compare_digest(s256(data.verifier), profile["challenge"]):
@@ -134,17 +146,27 @@ def complete_login(data):
         if not user:
             if db.scalar(select(User.id).where(User.email == profile["email"])):
                 raise HTTPException(409, "This email already has a Relaydesk account. Sign in with your password.")
-            user = User(email=profile["email"], name=profile["name"], password="", google_subject=profile["subject"])
+            default_mode = "business" if profile.get("intent") in ("create_business", "join_business") else "customer"
+            user = User(
+                email=profile["email"],
+                name=profile["name"],
+                password="",
+                google_subject=profile["subject"],
+                default_mode=default_mode,
+                email_verified=True,
+            )
             db.add(user)
             db.flush()
-        return session_tokens(db, user)
+        tokens = session_tokens(db, user)
+        attach_auth_cookies(response, tokens["refresh_token"])
+        return {**tokens, "intent": profile.get("intent", "customer"), "next": profile.get("next")}
 
 
 @router.post("/exchange")
-def exchange(data: Exchange, request: Request):
+def exchange(data: Exchange, request: Request, response: Response):
     configuration()
     limit(request, "google-exchange", 20)
     try:
-        return complete_login(data)
+        return complete_login(data, response)
     except IntegrityError:
-        return complete_login(data)
+        return complete_login(data, response)

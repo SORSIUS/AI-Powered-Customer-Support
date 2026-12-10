@@ -109,7 +109,7 @@ export function Alerts({ open }: { open: Open }) {
 }
 
 export function Profile({ open, updateUser, saveDevice }: { open: Open; updateUser: (user: User) => void; saveDevice: (workspace: string, token: string) => Promise<void> }) {
-  const { api, session, logout, space, setSpace, theme, setTheme } = useApp()
+  const { api, session, logout, space, setSpace, setMode, theme, setTheme } = useApp()
   const prefs = useScoped<{ push: boolean }>('/preferences')
   const business = useScoped<Workspace>('/business')
   const { go, busy } = useActions()
@@ -147,7 +147,8 @@ export function Profile({ open, updateUser, saveDevice }: { open: Open; updateUs
       <View style={styles.row}><Button title="Register device for push" secondary onPress={() => void enablePush()}/>
         {prefs.data?.push && <Button title="Pause push" secondary disabled={busy} onPress={() => void go('/preferences', 'PUT', { push: false })}/>}</View></Card>
     <Button title="AI assistant" secondary onPress={() => open({ name: 'Assistant' })}/>
-    <Button title="Customer support mode" secondary onPress={() => open({ name: 'Customer' })}/>
+    <Button title="Switch to Customer Portal" secondary onPress={() => setMode('customer')}/>
+    <Button title="Guest support chat" secondary onPress={() => open({ name: 'Customer' })}/>
     <Button title="Sign out" secondary onPress={() => void logout()}/>
   </Page>
 }
