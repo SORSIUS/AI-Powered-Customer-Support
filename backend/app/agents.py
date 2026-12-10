@@ -39,10 +39,6 @@ class TicketID(ToolInput):
     ticket_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
-class Duplicate(ToolInput):
-    category: Category | None = None
-
-
 class TicketUpdate(TicketID):
     customer_information: str = Field(min_length=1, max_length=2000)
 
@@ -72,8 +68,14 @@ def llm():
 
 
 def definition(name, schema, description):
+    parameters = schema.model_json_schema()
+    definitions = parameters.pop("$defs", {})
+    for field in parameters.get("properties", {}).values():
+        reference = field.pop("$ref", None)
+        if reference:
+            field.update(definitions[reference.rsplit("/", 1)[-1]])
     return {"type": "function", "function": {"name": name, "description": description,
-                                             "parameters": schema.model_json_schema()}}
+                                             "parameters": parameters}}
 
 
 class AgentRun:
@@ -92,7 +94,7 @@ class AgentRun:
         self.notified = False
         self.escalated = False
         self.customer_authorized = False
-        self.checked_categories = set()
+        self.checked_duplicates = False
 
     def call_model(self, messages, tools, tool_choice):
         return llm().chat.completions.create(
@@ -149,15 +151,15 @@ class AgentRun:
         return ({"ticket_id": self.ticket.id, "status": self.ticket.status, "title": self.ticket.title}
                 if self.ticket else {"error": "Ticket unavailable in this conversation"})
 
-    def check_duplicate(self, data):
-        existing = duplicate(self.db, self.conversation, data.category)
-        self.checked_categories.add(data.category)
+    def check_duplicate(self, _):
+        existing = duplicate(self.db, self.conversation)
+        self.checked_duplicates = True
         return {"duplicate": bool(existing), "ticket_id": existing.id if existing else None}
 
     def create(self, data):
         if self.request.action != "create_ticket":
             return {"error": "Customer confirmation required"}
-        if data.category not in self.checked_categories and None not in self.checked_categories:
+        if not self.checked_duplicates:
             return {"error": "Check for an active duplicate first"}
         self.ticket, existing = create_ticket(self.db, self.conversation, data)
         return {"ticket_id": self.ticket.id, "duplicate": existing, "status": self.ticket.status}
@@ -212,13 +214,19 @@ class AgentRun:
     def tickets(self, _):
         specs = {
             "get_ticket_status": (TicketID, self.status, "Look up a specific ticket in the current customer conversation"),
-            "check_duplicate_ticket": (Duplicate, self.check_duplicate, "Check active tickets before creation"),
+            "check_duplicate_ticket": (Empty, self.check_duplicate, "Check active tickets in this conversation before creation"),
             "create_support_ticket": (TicketDetails, self.create, "Create a confirmed support ticket"),
             "update_support_ticket": (TicketUpdate, self.update, "Attach confirmed customer information to the ticket"),
         }
-        self.invoke(specs, "For status use get_ticket_status. For confirmed creation use duplicate check then create. "
-                    "If no action was confirmed and there is no status request, do not use tools. "
-                    "For confirmed updates use update_support_ticket. Ask for details if missing. Do not invent IDs or statuses.")
+        action = self.request.action
+        steps = {
+            "create_ticket": ("check_duplicate_ticket", "create_support_ticket"),
+            "update_ticket": ("update_support_ticket",),
+        }.get(action, ())
+        self.invoke(specs, "The action field is the customer's confirmation. Use the latest issue details for a confirmed ticket. "
+                    "For a status request use get_ticket_status. "
+                    "If no action was confirmed and there is no status request, do not use tools. Do not invent IDs or statuses.",
+                    steps=steps)
         if self.request.action == "create_ticket" and self.ticket:
             return {"body": f"Your support ticket is {self.ticket.id}. Its status is {self.ticket.status.replace('_', ' ')}.", "status": "ticket"}
         if self.customer_authorized and self.ticket:
@@ -235,7 +243,8 @@ class AgentRun:
             "escalate_to_human": (TicketDetails, self.escalate, "Escalate the current confirmed request"),
             "notify_support_agent": (Empty, self.notify, "Notify the assignee or workspace team after escalation"),
         }
-        self.invoke(specs, "Use summarize_conversation, then escalate_to_human, then notify_support_agent.")
+        self.invoke(specs, "Use the current conversation to summarize and hand off the customer's confirmed request.",
+                    steps=("summarize_conversation", "escalate_to_human", "notify_support_agent"))
         if self.escalated:
             if not self.notified:
                 self.notify(Empty())
@@ -243,7 +252,7 @@ class AgentRun:
             return {"body": f"I’ve forwarded this conversation to support. Your ticket is {self.ticket.id}.", "status": "escalated"}
         return {"body": "Please describe what you need help with and select Request human again.", "status": "confirmation"}
 
-    def invoke(self, specs, instructions):
+    def invoke(self, specs, instructions, *, steps=()):
         tools = [definition(name, schema, description) for name, (schema, _, description) in specs.items()]
         messages = [
             {"role": "system", "content": "You are Relaydesk. Follow the application permissions. "
@@ -254,9 +263,23 @@ class AgentRun:
                 "workspace_preferences": self.assistant.behavior,
             }, ensure_ascii=False)},
         ]
-        for _ in range(4):
-            message = self.call_model(messages, tools, "auto")
+        for step in steps or (None,) * 4:
+            if step:
+                instruction = f" On this turn call only {step}."
+                if step in ("create_support_ticket", "escalate_to_human"):
+                    categories = ", ".join(f'"{category.value}"' for category in Category)
+                    instruction += f" Copy the category exactly from this list: {categories}."
+                guidance = {**messages[0], "content": messages[0]["content"] + instruction}
+                choice = {"type": "function", "function": {"name": step}}
+                message = self.call_model([guidance, *messages[1:]], tools, choice)
+            else:
+                message = self.call_model(messages, tools, "auto")
             if not message.tool_calls:
+                if step:
+                    self.log(step, "invalid")
+                return
+            if step and (len(message.tool_calls) != 1 or message.tool_calls[0].function.name != step):
+                self.log(step, "invalid")
                 return
             payload = message.model_dump(include={"role", "content", "tool_calls"}, exclude_none=True)
             messages.append(payload)
@@ -275,6 +298,8 @@ class AgentRun:
                         result = {"error": "Invalid tool arguments"}
                 messages.append({"role": "tool", "tool_call_id": call.id,
                                  "content": json.dumps(result, ensure_ascii=False)[:40000]})
+                if step and "error" in result:
+                    return
             if self.answered or self.notified or (self.ticket and self.request.action == "create_ticket"):
                 return
             if len(message.tool_calls) > 4:

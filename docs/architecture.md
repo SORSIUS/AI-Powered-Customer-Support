@@ -47,8 +47,8 @@ The versioned API exposes /auth, /workspaces, /w/{workspaceId}, /public/{code}, 
 - [x] Phase 1. Architecture, schema, API boundaries, and shared visual direction.
 - [x] Phase 2. PostgreSQL, sessions, team and tenant boundaries. Verified with a database role that cannot bypass row-level security.
 - [x] Phase 3. Ingestion, document lifecycle and semantic retrieval. Verified with a real PDF, MiniLM embeddings and the Chroma HTTP server.
-- [x] Phase 4. LangGraph, permissioned tools, tickets and escalation. Verified through an OpenAI-compatible HTTP fixture. A credentials-backed provider run remains pending.
+- [x] Phase 4. LangGraph, permissioned tools, tickets and escalation. Live Groq testing verified citations, confirmed ticket creation, and human handoff through resolution. Permission checks also passed with a provider fixture.
 - [x] Phase 5. Staff dashboard, public chat and embed. Browser integration and screenshot capture are included.
 - [x] Phase 6. Expo staff and customer experiences. Android and iOS JavaScript bundles generated. Google sign-in is implemented for both clients.
-- [ ] Phase 7. Local checks passed against PostgreSQL, Chroma and MiniLM, including browser onboarding, Google callback handling, and live ticket updates. Live Groq and Google sign-in, installed-device synchronization, and push delivery remain pending.
+- [ ] Phase 7. Local checks passed against PostgreSQL, Chroma and MiniLM, including browser onboarding, Google callback handling, and live ticket updates. The full Groq citation, ticket, escalation, and resolution test passed. Google accepted the local OAuth callback during the sign-in preflight. Completing live Google consent, installed-device synchronization, and push delivery remains pending.
 - [ ] Phase 8. Compose, EAS and demo scripts are ready. GitHub publication follows successful Phase 7 verification. Public deployment, the release APK and the demo recording remain pending.

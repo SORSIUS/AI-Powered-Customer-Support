@@ -58,6 +58,8 @@ def scripted_llm(monkeypatch):
         if action:
             name, arguments = action
             assert name in {tool["function"]["name"] for tool in payload["tools"]}
+            if isinstance(payload["tool_choice"], dict):
+                assert payload["tool_choice"]["function"]["name"] == name
             definitions.append(name)
             if callable(arguments):
                 arguments = arguments(payload)
@@ -246,7 +248,7 @@ def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch)
     assert turn["status"] == "confirmation"
     assert not request(client, "GET", staff_a + "/tickets", token=alpha)
     queue.extend([("categorize_customer_query", {"route": "ticket", "category": "Product Issue"}),
-                  ("check_duplicate_ticket", {"category": "Product Issue"}), ("create_support_ticket", issue)])
+                  ("check_duplicate_ticket", {}), ("create_support_ticket", issue)])
     turn = request(client, "POST", endpoint, token=customer, json={"body": issue["description"], "action": "create_ticket"})
     tickets = request(client, "GET", staff_a + "/tickets", token=alpha)
     ticket = tickets[0]["id"]
@@ -421,6 +423,33 @@ def test_live_provider_grounded_answer_and_ticket(client):
         "body": "My delivery arrived with torn packaging and a broken product. Please open a ticket for replacement.",
         "action": "create_ticket",
     })
-    assert result["status"] == "ticket", result
-    assert len(request(client, "GET", staff + "/tickets", token=token)) == 1
+    if result["status"] != "ticket":
+        runs = request(client, "GET", staff + "/executions", token=token)
+        pytest.fail(f"Confirmed ticket failed: {result['status']}; "
+                    f"tools: {[(call['name'], call['outcome']) for call in runs[0]['tools']]}")
+    tickets = request(client, "GET", staff + "/tickets", token=token)
+    assert len(tickets) == 1
+    identifier = tickets[0]["id"]
+    assert request(client, "GET", public + f"/tickets/{identifier}", token=customer)["status"] == "open"
+    handoff = request(client, "POST", path, token=customer, json={
+        "body": "Please connect me with a human about my damaged item and replacement.",
+        "action": "request_human",
+    })
+    if handoff["status"] != "escalated":
+        runs = request(client, "GET", staff + "/executions", token=token)
+        pytest.fail(f"Confirmed handoff failed: {handoff['status']}; "
+                    f"tools: {[(call['name'], call['outcome']) for call in runs[0]['tools']]}")
+    escalations = request(client, "GET", staff + "/escalations", token=token)
+    assert len(escalations) == 1
+    ticket = escalations[0]["ticket"]
+    assert ticket["id"] in handoff["body"] and ticket["status"] == "escalated"
+    alerts = request(client, "GET", staff + "/notifications", token=token)
+    assert any(item["kind"] == "escalation" and item["resource_id"] == ticket["id"] for item in alerts)
+    reply = "A support agent will help with the replacement."
+    request(client, "POST", staff + f"/conversations/{ticket['conversation_id']}/messages", token=token,
+            json={"body": reply}, expected=201)
+    request(client, "PATCH", staff + f"/tickets/{ticket['id']}", token=token, json={"status": "resolved"})
+    guest_history = request(client, "GET", public + "/conversation", token=customer)
+    assert guest_history["messages"][-1]["body"] == reply
+    assert request(client, "GET", public + f"/tickets/{ticket['id']}", token=customer)["status"] == "resolved"
     request(client, "DELETE", staff + f"/documents/{document['id']}", token=token, expected=204)
