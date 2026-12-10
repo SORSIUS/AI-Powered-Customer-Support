@@ -141,7 +141,7 @@ export function BusinessDirectory({ embedded = false }: { embedded?: boolean }) 
 
 export function BusinessPublicProfile() {
   const { slug = '' } = useParams()
-  const { api, session } = useSession()
+  const { api, session, ready } = useSession()
   const navigate = useNavigate()
   const [mode, setMode] = useState<'none' | 'ticket' | 'call'>('none')
   const [busy, setBusy] = useState(false)
@@ -213,17 +213,17 @@ export function BusinessPublicProfile() {
               {biz.website_url && <a className="row" href={biz.website_url} target="_blank" rel="noreferrer"><Globe size={15}/> Website</a>}
             </div>
             <div className="row wrap">
-              <button className="primary" disabled={busy} onClick={() => void startAuthenticatedChat()}>
+              <button className="primary" disabled={busy || !ready} onClick={() => void startAuthenticatedChat()}>
                 <MessageCircle size={17}/> {session ? 'Start AI / Support Chat' : 'Sign in for tracked chat'}
               </button>
               {biz.channels?.tickets !== false && (
-                <button className="secondary" disabled={busy} onClick={() => {
+                <button className="secondary" disabled={busy || !ready} onClick={() => {
                   if (!session) navigate(`/login?next=${encodeURIComponent(`/businesses/${slug}`)}`)
                   else setMode(mode === 'ticket' ? 'none' : 'ticket')
                 }}><TicketIcon size={17}/> Create support ticket</button>
               )}
               {biz.channels?.calls !== false && (
-                <button className="secondary" disabled={busy} onClick={() => {
+                <button className="secondary" disabled={busy || !ready} onClick={() => {
                   if (!session) navigate(`/login?next=${encodeURIComponent(`/businesses/${slug}`)}`)
                   else setMode(mode === 'call' ? 'none' : 'call')
                 }}><Phone size={17}/> Request support call</button>

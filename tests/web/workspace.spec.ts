@@ -181,8 +181,20 @@ test('runs full two-sided customer & business workflows with isolation', async (
     await expect(replyAlert).toBeVisible()
     await replyAlert.getByRole('button', { name: 'Mark read' }).click()
     await expect(replyAlert.getByRole('button', { name: 'Mark read' })).toHaveCount(0)
-    await custPage.goto(new URL(`/businesses/${code}`, page.url()).href)
-    await custPage.getByRole('button', { name: 'Create support ticket' }).click()
+    let releaseRefresh!: () => void
+    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve })
+    await custPage.route('**/api/v1/auth/refresh', async route => {
+      await refreshGate
+      await route.continue()
+    }, { times: 1 })
+    const createTicket = custPage.getByRole('button', { name: 'Create support ticket' })
+    try {
+      await custPage.goto(new URL(`/businesses/${code}`, page.url()).href)
+      await expect(createTicket).toBeDisabled()
+    } finally {
+      releaseRefresh()
+    }
+    await createTicket.click()
     await custPage.getByLabel('Subject').fill('Order missing item')
     await custPage.getByLabel('Description').fill('One notebook is missing from my box.')
     await custPage.getByRole('button', { name: 'Submit ticket' }).click()
