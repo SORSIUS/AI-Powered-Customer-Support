@@ -49,3 +49,8 @@ jobs:
       - run: npm run test:client
       - run: npm run build:web
       - run: npm run typecheck --workspace @relaydesk/mobile
+      - run: npx --no-install expo prebuild --no-install --platform android
+        working-directory: apps/mobile
+        env:
+          EXPO_NO_TELEMETRY: '1'
+          EXPO_NO_DOTENV: '1'

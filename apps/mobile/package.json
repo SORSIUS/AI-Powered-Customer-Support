@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
+    "postinstall": "node scripts/patch-expo-tar.cjs",
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "android": "expo start --android",
