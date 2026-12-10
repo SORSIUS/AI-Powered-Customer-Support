@@ -28,8 +28,8 @@ export function Load({ error }: { error?: unknown }) {
     <div className="skeleton" role="status" aria-label="Loading"><span/><span/><span/></div>
 }
 
-export function PageTitle({ title, text, children }: { title: string; text?: string; children?: ReactNode }) {
-  return <header className="page-title"><div><h1>{title}</h1>{text && <p>{text}</p>}</div>{children}</header>
+export function PageTitle({ title, text, children, overview }: { title: string; text?: string; children?: ReactNode; overview?: boolean }) {
+  return <header className={overview ? "page-title overview-title" : "page-title"}><div><h1>{title}</h1>{text && <p>{text}</p>}</div>{children}</header>
 }
 
 export function Badge({ value }: { value: string }) {

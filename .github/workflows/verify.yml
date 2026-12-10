@@ -35,7 +35,7 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://relay:ci-password@localhost:5432/relay_ci
-      - run: pytest -q
+      - run: python -m pytest -q
         working-directory: backend
   clients:
     runs-on: ubuntu-latest

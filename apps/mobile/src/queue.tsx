@@ -2,12 +2,28 @@ import { useEffect, useState } from 'react'
 import { Alert, ScrollView, View } from 'react-native'
 import { callStatuses, categories, label, priorities, statuses, ticketRef, type CallRequest, type Conversation, type ConversationDetail, type CustomerCRMDetail, type CustomerRecord, type Escalation, type Member,
   type Message, type Overview, type Ticket, type TicketDetail } from '@relaydesk/types'
-import { Button, Card, Chips, confirm, err, Field, Messages, openAttachment, Page, Paragraph, Pending, pickFile, styles, Title, useActions, useApp, useScoped } from './core'
+import { Button, Card, Chips, confirm, DashboardHeader, DashboardMetrics, err, Field, Messages, openAttachment, Page, Paragraph, Pending, pickFile, styles, Title, useActions, useApp, useScoped } from './core'
 
 export type Detail =
   | { name: 'Ticket' | 'Conversation' | 'Article' | 'CustomerCRM'; id: string }
   | { name: 'Assistant' | 'Alerts' | 'Escalations' | 'Customer' | 'Customers' | 'Calls' }
 type Open = (detail: Detail) => void
+
+export function notificationDestination(kind: string, id: string): Detail | undefined {
+  switch (kind) {
+    case 'new_message':
+      return { name: 'Conversation', id }
+    case 'call_request':
+    case 'call_cancelled':
+      return { name: 'Calls' }
+    case 'new_ticket':
+    case 'urgent_ticket':
+    case 'ticket_update':
+    case 'assignment':
+    case 'escalation':
+      return { name: 'Ticket', id }
+  }
+}
 
 export function Home({ open }: { open: Open }) {
   const overview = useScoped<Overview>('/overview')
@@ -15,12 +31,11 @@ export function Home({ open }: { open: Open }) {
   const conversations = useScoped<Conversation[]>('/conversations')
   const refresh = () => { void overview.refetch(); void urgent.refetch(); void conversations.refetch() }
   const data = overview.data
-  return <Page refresh={refresh} refreshing={overview.isRefetching}><Title>Support overview</Title>
-    {data ? <><View style={styles.row}>
-      <Card><Paragraph type="small">Open tickets</Paragraph><Paragraph type="large">{data.statuses.open || 0}</Paragraph></Card>
-      <Card><Paragraph type="small">Conversations</Paragraph><Paragraph type="large">{data.conversations}</Paragraph></Card>
-      <Card><Paragraph type="small">Escalations</Paragraph><Paragraph type="large">{data.statuses.escalated || 0}</Paragraph></Card>
-    </View>
+  return <Page refresh={refresh} refreshing={overview.isRefetching || urgent.isRefetching || conversations.isRefetching}>
+    <DashboardHeader title="Support overview" description="See what needs attention across your workspace."/>
+    {data ? <><DashboardMetrics items={[
+      ['Open tickets', data.statuses.open || 0], ['Conversations', data.conversations], ['Escalations', data.statuses.escalated || 0],
+    ]}/>
     <View style={styles.row}><Button title="Escalations" secondary onPress={() => open({ name: 'Escalations' })}/>
       <Button title="Customers" secondary onPress={() => open({ name: 'Customers' })}/>
       <Button title="Calls" secondary onPress={() => open({ name: 'Calls' })}/>
@@ -253,20 +268,54 @@ export function CustomerDetailScreen({ id, open }: { id: string; open: Open }) {
 
 export function CallsScreen() {
   const data = useScoped<CallRequest[]>('/calls')
-  const { go, busy } = useActions()
+  const refresh = () => void data.refetch()
   return (
-    <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}>
+    <Page refresh={refresh} refreshing={data.isRefetching}>
       <Title>Support calls</Title>
       {data.data ? data.data.length ? data.data.map(call => (
-        <Card key={call.id}>
-          <Paragraph type="heading">{call.topic}</Paragraph>
-          <Paragraph type="small">{call.customer_name} · {label(call.status)}</Paragraph>
-          {!!call.preferred_time && <Paragraph type="small">Preferred: {call.preferred_time}</Paragraph>}
-          <Chips options={callStatuses} value={call.status} onChange={status => {
-            if (!busy) void go(`/calls/${call.id}`, 'PATCH', { status })
-          }}/>
-        </Card>
-      )) : <Card><Paragraph>No call requests yet.</Paragraph></Card> : <Pending error={data.error}/>}
+        <StaffCallCard key={JSON.stringify([call.id, call.status, call.scheduled_at, call.meeting_url])} call={call}/>
+      )) : <Card><Paragraph>No call requests yet.</Paragraph></Card> : <Pending error={data.error} retry={refresh}/>}
     </Page>
   )
+}
+
+function StaffCallCard({ call }: { call: CallRequest }) {
+  const { go, busy } = useActions()
+  const [editing, setEditing] = useState(false)
+  const [status, setStatus] = useState(call.status)
+  const [meetingUrl, setMeetingUrl] = useState(call.meeting_url)
+  const [scheduledAt, setScheduledAt] = useState(() => {
+    if (!call.scheduled_at) return ''
+    const date = new Date(call.scheduled_at)
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16).replace('T', ' ')
+  })
+
+  async function save() {
+    const input = scheduledAt.trim()
+    const date = input ? new Date(input.replace(' ', 'T')) : null
+    if (date && (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(input) || !Number.isFinite(date.getTime()))) {
+      Alert.alert('Check the scheduled time', 'Enter the local date and time as YYYY-MM-DD HH:mm.')
+      return
+    }
+    const result = await go(`/calls/${call.id}`, 'PATCH', {
+      status, scheduled_at: date?.toISOString() ?? null, meeting_url: meetingUrl.trim(),
+    })
+    if (result) setEditing(false)
+  }
+
+  return <Card>
+    <Paragraph type="heading">{call.topic}</Paragraph>
+    <Paragraph type="small">{call.customer_name} · {label(call.status)}</Paragraph>
+    {!!call.preferred_time && <Paragraph type="small">Preferred: {call.preferred_time}</Paragraph>}
+    {call.scheduled_at && <Paragraph>Scheduled {new Date(call.scheduled_at).toLocaleString()}</Paragraph>}
+    {editing ? <>
+      <Chips options={callStatuses} value={status} onChange={next => setStatus(next as CallRequest['status'])}/>
+      <Field label="Scheduled time (local)" placeholder="YYYY-MM-DD HH:mm" value={scheduledAt} onChangeText={setScheduledAt} maxLength={16}/>
+      <Field label="Meeting URL (optional)" value={meetingUrl} onChangeText={setMeetingUrl} autoCapitalize="none" keyboardType="url"/>
+      <View style={styles.row}>
+        <Button title="Save update" disabled={busy} onPress={() => void save()}/>
+        <Button title="Close editor" secondary disabled={busy} onPress={() => setEditing(false)}/>
+      </View>
+    </> : <Button title="Edit call" secondary onPress={() => setEditing(true)}/>}
+  </Card>
 }

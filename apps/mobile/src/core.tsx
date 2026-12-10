@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View, type TextInputProps } from 'react-native'
+import { useIsFocused } from '@react-navigation/native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import * as DocumentPicker from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 import { Api, subscribe, type Method } from '@relaydesk/api'
-import { colors } from '@relaydesk/tokens'
+import { colors, surface } from '@relaydesk/tokens'
 import { label, type Session, type Workspace, type Message, type Source } from '@relaydesk/types'
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || (__DEV__ ? 'http://localhost:8000' : '')
@@ -59,11 +60,11 @@ export function usePalette() {
 }
 
 export const styles = StyleSheet.create({
-  page: { flex: 1 }, pageContent: { padding: 16, gap: 12 }, title: { fontSize: 27, fontWeight: '800', letterSpacing: -0.9 },
+  page: { flex: 1 }, pageContent: { padding: surface.padding, gap: surface.gap, width: '100%', maxWidth: 760, alignSelf: 'center' }, title: { fontSize: 27, fontWeight: '800', letterSpacing: -0.9 },
   heading: { fontSize: 17, fontWeight: '700' }, body: { fontSize: 15, lineHeight: 21 },
-  small: { fontSize: 13, lineHeight: 18 }, card: { borderRadius: 14, borderWidth: 1, padding: 13, gap: 7 },
-  field: { borderRadius: 10, borderWidth: 1, minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16 },
-  button: { borderRadius: 10, borderWidth: 1, minHeight: 45, paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
+  small: { fontSize: 13, lineHeight: 18 }, card: { borderRadius: surface.radius, borderWidth: 1, padding: surface.padding, gap: 7 },
+  field: { borderRadius: surface.controlRadius, borderWidth: 1, minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16 },
+  button: { borderRadius: surface.controlRadius, borderWidth: 1, minHeight: 45, paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   split: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   gap: { gap: 8 }, large: { fontSize: 27, fontWeight: '800' }, bubble: { borderRadius: 12, padding: 10, gap: 4, maxWidth: '94%' },
@@ -71,17 +72,19 @@ export const styles = StyleSheet.create({
 
 export function useScoped<T>(path: string, { live = true, enabled = true } = {}) {
   const { api, space, session } = useApp()
+  const focused = useIsFocused()
   return useQuery({ queryKey: ['staff', session?.user.id, space?.id, path], enabled: !!space && enabled,
-    queryFn: () => api.json<T>(`/w/${space!.id}${path}`), refetchInterval: live ? 4000 : false })
+    queryFn: () => api.json<T>(`/w/${space!.id}${path}`), refetchInterval: live && focused ? 4000 : false })
 }
 
 export function useCustomerScoped<T>(path: string, { live = true, enabled = true } = {}) {
   const { api, session } = useApp()
+  const focused = useIsFocused()
   return useQuery({
     queryKey: ['customer', session?.user.id, path],
     enabled: !!session && enabled,
     queryFn: () => api.json<T>(`/customer${path}`),
-    refetchInterval: live ? 4500 : false,
+    refetchInterval: live && focused ? 4500 : false,
   })
 }
 
@@ -130,13 +133,13 @@ export function Paragraph({ children, type = 'body' }: { children: ReactNode; ty
 export function Card({ children, onPress, accent }: { children: ReactNode; onPress?: () => void; accent?: boolean }) {
   const p = usePalette()
   const style = [styles.card, { backgroundColor: accent ? p.tint : p.paper, borderColor: p.line }]
-  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={style}>{children}</Pressable> : <View style={style}>{children}</View>
+  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [...style, pressed && { opacity: 0.8 }]}>{children}</Pressable> : <View style={style}>{children}</View>
 }
 
-export function Button({ title, onPress, disabled, secondary }: { title: string; onPress: () => void; disabled?: boolean; secondary?: boolean }) {
+export function Button({ title, onPress, disabled, secondary, selected }: { title: string; onPress: () => void; disabled?: boolean; secondary?: boolean; selected?: boolean }) {
   const p = usePalette()
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={[styles.button, { backgroundColor: secondary ? p.paper : colors.teal, borderColor: secondary ? p.line : colors.teal, opacity: disabled ? 0.5 : 1 }]}>
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.button, { backgroundColor: secondary ? p.paper : colors.teal, borderColor: secondary ? p.line : colors.teal, opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}>
     <Text style={{ color: secondary ? p.ink : '#fff', fontWeight: '700' }}>{title}</Text></Pressable>
 }
 
@@ -158,15 +161,34 @@ export function Page({ children, refresh, refreshing = false }: { children: Reac
   </SafeAreaView>
 }
 
+export function DashboardHeader({ title, description }: { title: string; description: string }) {
+  return <View style={[styles.card, { backgroundColor: surface.overview, borderColor: surface.overview, paddingVertical: 22 }]}>
+    <Text accessibilityRole="header" style={[styles.title, { color: surface.overviewInk }]}>{title}</Text>
+    <Text style={[styles.body, { color: surface.overviewMuted }]}>{description}</Text>
+  </View>
+}
+
+export function DashboardMetrics({ items }: { items: ReadonlyArray<readonly [string, number]> }) {
+  const p = usePalette()
+  return <View style={styles.row}>
+    {items.map(([title, value]) => <View key={title} style={[styles.card, {
+      flexGrow: 1, flexBasis: 96, minHeight: 96, borderColor: p.line, backgroundColor: p.paper,
+    }]}>
+      <Paragraph type="large">{value}</Paragraph>
+      <Paragraph type="small">{title}</Paragraph>
+    </View>)}
+  </View>
+}
+
 export function Pending({ error, retry }: { error?: unknown; retry?: () => void }) {
   const p = usePalette()
   return error ? <Card><Text accessibilityRole="alert" style={{ color: p.error }}>{err(error)}</Text>
-    {retry && <Button title="Try again" secondary onPress={retry}/>}</Card> : <ActivityIndicator accessibilityLabel="Loading" color={p.accent}/>
+    {retry && <Button title="Try again" secondary onPress={retry}/>}</Card> : <Card><ActivityIndicator accessibilityLabel="Loading" color={p.accent}/></Card>
 }
 
 export function Chips({ options, value, onChange }: { options: readonly string[]; value: string; onChange: (value: string) => void }) {
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.row}>
-    {options.map(option => <Button key={option} title={label(option) || 'All'} secondary={option !== value} onPress={() => onChange(option)}/>)}
+    {options.map(option => <Button key={option} title={label(option) || 'All'} selected={option === value} secondary={option !== value} onPress={() => onChange(option)}/>)}
   </ScrollView>
 }
 

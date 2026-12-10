@@ -18,7 +18,7 @@ export function subscribe(base: string, path: string, token: string, changed: ()
     if (stopped) return
     socket = new WebSocket(`${endpoint}/api/v1${path}`)
     socket.onopen = () => socket?.send(token)
-    socket.onmessage = event => { if (event.data === 'changed') changed() }
+    socket.onmessage = event => { if (event.data === 'ready' || event.data === 'changed') changed() }
     socket.onclose = event => { if (!stopped && event.code !== 1008) timer = setTimeout(connect, 3500) }
   }
   connect()

@@ -278,7 +278,7 @@ function CopyField({ label: title, value }: { label: string; value: string }) {
     <label>
       {title}
       <span className="compose">
-        <input value={value} readOnly onFocus={e => e.currentTarget.select()}/>
+        <input aria-label={title} value={value} readOnly onFocus={e => e.currentTarget.select()}/>
         <button type="button" className="secondary icon" aria-label={`Copy ${title}`} onClick={() => {
           void navigator.clipboard.writeText(value).then(() => toast('Copied to clipboard')).catch(() => toast('Select and copy the field manually.', 'error'))
         }}><Copy size={17}/></button>

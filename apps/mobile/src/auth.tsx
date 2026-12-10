@@ -117,7 +117,7 @@ export function Authenticate({ setSession }: { setSession: (session: Session, in
         </Card>
       ) : (
         <>
-          <Paragraph>Get customer support from verified businesses, or manage your team workspace.</Paragraph>
+          <Paragraph>Get customer support from businesses, or manage your team workspace.</Paragraph>
           <Button title="Sign in" onPress={() => switchTo('login')}/>
           <Button title="Continue as Customer (Sign up)" secondary onPress={() => { setIntent('customer'); switchTo('register') }}/>
           <Button title="Create a Business Workspace" secondary onPress={() => { setIntent('create_business'); switchTo('register') }}/>

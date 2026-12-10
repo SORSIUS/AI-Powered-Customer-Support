@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Text } from 'react-native'
+import { Alert, AppState } from 'react-native'
 import { DarkTheme, DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { focusManager, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import * as SecureStore from 'expo-secure-store'
 import * as SplashScreen from 'expo-splash-screen'
 import * as Notifications from 'expo-notifications'
@@ -13,14 +14,14 @@ import type { Session, Workspace } from '@relaydesk/types'
 import { Authenticate, Workspaces } from './src/auth'
 import { API_URL, AppContext, type AppMode, Button, err, useApp, useCustomerLive, usePalette, useWorkspaceLive } from './src/core'
 import {
-  Customer, CustomerAlertsScreen, CustomerBusinessScreen, CustomerConversationDetailScreen,
+  Customer, CustomerAlertsScreen, CustomerCallsScreen, CustomerBusinessScreen, CustomerConversationDetailScreen,
   type CustomerDetail, CustomerHome, CustomerMessagesTab, CustomerProfileTab,
   CustomerTicketDetailScreen, CustomerTicketsTab, DiscoverBusinesses,
 } from './src/customer'
 import { Alerts, ArticleScreen, AssistantScreen, Knowledge, Profile } from './src/management'
 import {
   CallsScreen, ConversationScreen, CustomerDetailScreen, CustomersScreen,
-  type Detail, EscalationScreen, Home, Inbox, Tickets, TicketScreen,
+  type Detail, EscalationScreen, Home, Inbox, notificationDestination, Tickets, TicketScreen,
 } from './src/queue'
 
 type Routes = {
@@ -29,7 +30,7 @@ type Routes = {
   CustomerCRM: { id: string }; Customers: undefined; Calls: undefined
   Escalations: undefined; Assistant: undefined; Alerts: undefined
   CustomerPortal: undefined; CustomerBusiness: { code: string }
-  CustomerTicket: { id: string }; CustomerConversation: { id: string }; CustomerAlerts: undefined
+  CustomerTicket: { id: string }; CustomerConversation: { id: string }; CustomerAlerts: undefined; CustomerCalls: undefined
 }
 type Tabs = { Home: undefined; Inbox: undefined; Tickets: undefined; Knowledge: undefined; Profile: undefined }
 type CustomerTabs = { Overview: undefined; Discover: undefined; Tickets: undefined; Messages: undefined; Profile: undefined }
@@ -39,8 +40,14 @@ const Tab = createBottomTabNavigator<Tabs>()
 const CTab = createBottomTabNavigator<CustomerTabs>()
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 1500, retry: false } } })
 const storageOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }
-const icons: Record<keyof Tabs, string> = { Home: '⌂', Inbox: '▤', Tickets: '▱', Knowledge: '▣', Profile: '○' }
-const cIcons: Record<keyof CustomerTabs, string> = { Overview: '⌂', Discover: '◎', Tickets: '▱', Messages: '▤', Profile: '○' }
+type IconName = keyof typeof Ionicons.glyphMap
+const icons: Record<keyof Tabs, IconName> = {
+  Home: 'home-outline', Inbox: 'mail-outline', Tickets: 'ticket-outline', Knowledge: 'library-outline', Profile: 'person-circle-outline',
+}
+const cIcons: Record<keyof CustomerTabs, IconName> = {
+  Overview: 'home-outline', Discover: 'compass-outline', Tickets: 'ticket-outline',
+  Messages: 'chatbubble-outline', Profile: 'person-circle-outline',
+}
 
 void SplashScreen.preventAutoHideAsync().catch(() => {})
 Notifications.setNotificationHandler({ handleNotification: async () => ({
@@ -140,20 +147,23 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
     if (detail.name === 'CustomerTicket') navigation.navigate('CustomerTicket', { id: detail.id })
     if (detail.name === 'CustomerConversation') navigation.navigate('CustomerConversation', { id: detail.id })
     if (detail.name === 'CustomerAlerts') navigation.navigate('CustomerAlerts')
+    if (detail.name === 'CustomerCalls') navigation.navigate('CustomerCalls')
   }
 
   useEffect(() => {
     const listener = Notifications.addNotificationResponseReceivedListener(response => {
       const data = response.notification.request.content.data
-      if (!space || !navigation.isReady() || data.tenant_id !== space.id) return
+      if (mode !== 'business' || !space || !navigation.isReady() || data.tenant_id !== space.id) return
       void query.invalidateQueries({ queryKey: ['staff', session?.user.id, space.id] })
-      if (typeof data.id === 'string') {
-        if (data.kind === 'new_message') navigation.navigate('Conversation', { id: data.id })
-        else navigation.navigate('Ticket', { id: data.id })
-      }
+      const destination = typeof data.kind === 'string' && typeof data.id === 'string'
+        ? notificationDestination(data.kind, data.id) : undefined
+      if (destination?.name === 'Conversation' && 'id' in destination) navigation.navigate('Conversation', { id: destination.id })
+      else if (destination?.name === 'Ticket' && 'id' in destination) navigation.navigate('Ticket', { id: destination.id })
+      else if (destination?.name === 'Calls') navigation.navigate('Calls')
+      else navigation.navigate('Alerts')
     })
     return () => listener.remove()
-  }, [navigation, query, session?.user.id, space])
+  }, [mode, navigation, query, session?.user.id, space])
 
   return (
     <NavigationContainer ref={navigation} theme={theme}>
@@ -178,7 +188,8 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
               {() => (
                 <CTab.Navigator screenOptions={({ route }) => ({
                   headerShown: false, tabBarActiveTintColor: p.accent,
-                  tabBarIcon: ({ color }) => <Text accessibilityElementsHidden style={{ color, fontSize: 22 }}>{cIcons[route.name]}</Text>,
+                  tabBarInactiveTintColor: p.muted,
+                  tabBarIcon: ({ color, size }) => <Ionicons name={cIcons[route.name]} size={size} color={color}/>,
                 })}>
                   <CTab.Screen name="Overview">{() => <CustomerHome open={openCustomer}/>}</CTab.Screen>
                   <CTab.Screen name="Discover">{() => <DiscoverBusinesses open={openCustomer}/>}</CTab.Screen>
@@ -197,6 +208,7 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
             <Stack.Screen name="CustomerConversation" options={{ title: 'Support Chat' }}>
               {({ route }) => <CustomerConversationDetailScreen id={route.params.id} open={openCustomer}/>}
             </Stack.Screen>
+            <Stack.Screen name="CustomerCalls" component={CustomerCallsScreen} options={{ title: 'Support calls' }}/>
             <Stack.Screen name="CustomerAlerts" options={{ title: 'Notifications' }}>
               {() => <CustomerAlertsScreen open={openCustomer}/>}
             </Stack.Screen>
@@ -215,7 +227,8 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
               {() => (
                 <Tab.Navigator screenOptions={({ route }) => ({
                   headerShown: false, tabBarActiveTintColor: p.accent,
-                  tabBarIcon: ({ color }) => <Text accessibilityElementsHidden style={{ color, fontSize: 23 }}>{icons[route.name]}</Text>,
+                  tabBarInactiveTintColor: p.muted,
+                  tabBarIcon: ({ color, size }) => <Ionicons name={icons[route.name]} size={size} color={color}/>,
                 })}>
                   <Tab.Screen name="Home">{() => <Home open={open}/>}</Tab.Screen>
                   <Tab.Screen name="Inbox">{() => <Inbox open={open}/>}</Tab.Screen>

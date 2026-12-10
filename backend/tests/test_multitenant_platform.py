@@ -325,6 +325,8 @@ def test_directory_tickets_crm_calls_and_cross_tenant_isolation(client):
     )
     request(client, "POST", f"/customer/calls/{call['id']}/cancel", token=cust_b["access_token"], expected=404)
     request(client, "PATCH", f"/w/{biz_y['id']}/calls/{call['id']}", token=agent_y["access_token"], expected=404, json={"status": "accepted"})
+    request(client, "PATCH", f"/w/{biz_x['id']}/calls/{call['id']}", token=agent_x["access_token"],
+            expected=422, json={"status": None, "resolution_notes": None})
     updated_call = request(
         client, "PATCH", f"/w/{biz_x['id']}/calls/{call['id']}", token=agent_x["access_token"],
         json={"status": "scheduled", "meeting_url": "https://meet.example.com/room-1"},

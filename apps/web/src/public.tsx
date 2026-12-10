@@ -48,7 +48,7 @@ export function Landing({ features = false }: { features?: boolean }) {
           <div>
             <div className="eyebrow"><span/> TWO-SIDED AI CUSTOMER SUPPORT</div>
             <h1>{features ? 'Tools for customers and support teams.' : 'Good support starts with the right answer.'}</h1>
-            <p>Customers discover verified businesses, get instant AI answers, open tickets, and request calls. Support teams manage every customer relationship in one isolated workspace.</p>
+            <p>Customers discover businesses, get instant AI answers, open tickets, and request calls. Support teams manage every customer relationship in one isolated workspace.</p>
             <div className="hero-actions">
               <Link className="button primary" to="/businesses">Browse businesses <ArrowRight size={17}/></Link>
               <Link className="button secondary" to="/register?intent=create_business">Create a business workspace</Link>
@@ -56,7 +56,7 @@ export function Landing({ features = false }: { features?: boolean }) {
             </div>
           </div>
           <div className="hero-illustration" aria-label="Relaydesk support workflow">
-            <div className="hero-card"><Building2/><div><strong>Discover registered businesses</strong><p>Browse verified support portals and channels</p></div></div>
+            <div className="hero-card"><Building2/><div><strong>Discover registered businesses</strong><p>Browse support portals and channels</p></div></div>
             <div className="hero-card"><MessageCircle/><div><strong>Grounded AI &amp; human handoff</strong><p>Business-specific knowledge with seamless agent escalation</p></div></div>
             <div className="hero-card"><Headset/><div><strong>Tickets, calls &amp; CRM history</strong><p>Persistent customer portal and tenant-isolated team queue</p></div></div>
           </div>
@@ -83,7 +83,7 @@ export function BusinessDirectory({ embedded = false }: { embedded?: boolean }) 
   const content = (
     <div className="stack">
       <div className="filters">
-        <SearchBox placeholder="Search businesses by name, topic, or slug…" value={q} onChange={setQ}/>
+        <SearchBox placeholder="Search businesses by name or topic…" value={q} onChange={setQ}/>
         <select aria-label="Filter by category" value={category} onChange={e => setCategory(e.target.value)}>
           <option value="">All categories</option>
           {businessCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
@@ -96,22 +96,22 @@ export function BusinessDirectory({ embedded = false }: { embedded?: boolean }) 
               <div className="row spread">
                 <div className="row">
                   {biz.logo_url ? <img className="biz-logo" src={biz.logo_url} alt="" referrerPolicy="no-referrer"/> : <Avatar name={biz.name}/>}
-                  <div>
+                  <div className="directory-heading">
                     <Link to={`/businesses/${biz.code}`}><strong>{biz.name}</strong></Link>
-                    <small className="muted">{biz.category} · @{biz.code}</small>
+                    <small>{biz.category}</small>
                   </div>
                 </div>
                 {biz.verified && <span className="badge badge-resolved"><CheckCircle2 size={12}/> Verified</span>}
               </div>
               <p className="muted">{biz.description || 'Customer support portal and knowledge assistant.'}</p>
               <div className="row wrap">
-                {biz.channels?.ai !== false && <span className="badge">AI Chat</span>}
+                {biz.channels?.chat !== false && <span className="badge">{biz.channels?.ai === false ? 'Support Chat' : 'AI Chat'}</span>}
                 {biz.channels?.tickets !== false && <span className="badge">Tickets</span>}
                 {biz.channels?.calls !== false && <span className="badge">Support Calls</span>}
               </div>
               <div className="row spread">
                 <Link className="button primary" to={`/businesses/${biz.code}`}>Open support portal</Link>
-                <Link className="text-button" to={`/chat/${biz.code}`}>Guest chat</Link>
+                {biz.channels?.chat !== false && <Link className="text-button" to={`/chat/${biz.code}`}>Guest chat</Link>}
               </div>
             </article>
           ))}
@@ -202,7 +202,7 @@ export function BusinessPublicProfile() {
                 <h1>{biz.name}</h1>
                 {biz.verified && <span className="badge badge-resolved">Verified</span>}
               </div>
-              <p>{biz.category} · @{biz.code}{biz.support_hours ? ` · ${biz.support_hours}` : ''}</p>
+              <p>{biz.category}{biz.support_hours ? ` · ${biz.support_hours}` : ''}</p>
             </div>
           </header>
           <div className="section stack">

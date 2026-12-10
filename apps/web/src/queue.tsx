@@ -471,6 +471,12 @@ export function CustomerDetailScreen() {
   )
 }
 
+function localDateTime(value: string | null) {
+  if (!value) return ''
+  const timestamp = new Date(value)
+  return new Date(timestamp.getTime() - timestamp.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
 export function CallsScreen() {
   const [status, setStatus] = useState('')
   const calls = useScopeQuery<CallRequest[]>(`/calls${status ? `?status=${status}` : ''}`)
@@ -498,20 +504,22 @@ export function CallsScreen() {
               </small>
               {call.preferred_time && <p>Preferred time: <strong>{call.preferred_time}</strong></p>}
               {call.notes && <p className="muted">{call.notes}</p>}
-              <form className="stack" onSubmit={async e => {
+              <form className="stack" key={JSON.stringify([call.status, call.scheduled_at, call.assigned_agent_id, call.meeting_url, call.resolution_notes])}
+                onSubmit={async e => {
                 e.preventDefault()
                 const fd = new FormData(e.currentTarget)
                 const body: Record<string, unknown> = {
                   status: fd.get('status'),
                   assigned_agent_id: fd.get('assigned_agent_id') || null,
                   meeting_url: fd.get('meeting_url') || '',
+                  scheduled_at: fd.get('scheduled_at') ? new Date(String(fd.get('scheduled_at'))).toISOString() : null,
                   resolution_notes: fd.get('resolution_notes') || '',
                 }
                 await go(`/calls/${call.id}`, 'PATCH', body, 'Call updated')
               }}>
                 <div className="row wrap">
                   <label style={{ flex: 1 }}>Status
-                    <select name="status" defaultValue={call.status}>
+                    <select name="status" aria-label="Status" defaultValue={call.status}>
                       {callStatuses.map(s => <option key={s} value={s}>{label(s)}</option>)}
                     </select>
                   </label>
@@ -522,6 +530,9 @@ export function CallsScreen() {
                     </select>
                   </label>
                 </div>
+                <label>Scheduled time (local)
+                  <input name="scheduled_at" type="datetime-local" defaultValue={localDateTime(call.scheduled_at)}/>
+                </label>
                 <label>Meeting URL (optional)<input name="meeting_url" type="url" defaultValue={call.meeting_url} placeholder="https://meet.example.com/room"/></label>
                 <label>Agent notes<input name="resolution_notes" defaultValue={call.resolution_notes} maxLength={1500}/></label>
                 <button className="primary" disabled={busy}>Save update</button>

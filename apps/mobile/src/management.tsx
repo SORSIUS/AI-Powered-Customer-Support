@@ -4,7 +4,7 @@ import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
 import { label, type Alert as AlertRow, type Answer, type Article, type Assistant, type Execution, type KnowledgeDocument, type User, type Workspace } from '@relaydesk/types'
 import { Button, Card, Chips, confirm, err, Field, Page, Paragraph, Pending, pickFile, Sources, styles, Title, useActions, useApp, useScoped } from './core'
-import type { Detail } from './queue'
+import { notificationDestination, type Detail } from './queue'
 
 type Open = (detail: Detail) => void
 const canEdit = (space: Workspace) => space.role === 'owner' || space.role === 'admin'
@@ -101,7 +101,8 @@ export function Alerts({ open }: { open: Open }) {
     {state.data ? state.data.length ? state.data.map(item => <Card key={item.id} accent={!item.read}>
       <Paragraph type="heading">{item.title}</Paragraph><Paragraph type="small">{new Date(item.created_at).toLocaleString()}</Paragraph>
       <View style={styles.row}><Button title="Open" secondary onPress={() => {
-        open({ name: item.kind === 'new_message' ? 'Conversation' : 'Ticket', id: item.resource_id })
+        const destination = notificationDestination(item.kind, item.resource_id)
+        if (destination) open(destination)
         if (!item.read) void go(`/notifications/${item.id}/read`, 'POST')
       }}/>{!item.read && <Button title="Mark read" secondary disabled={busy} onPress={() => void go(`/notifications/${item.id}/read`, 'POST')}/>}</View>
     </Card>) : <Card><Paragraph>No notifications yet.</Paragraph></Card> : <Pending error={state.error}/>}

@@ -237,11 +237,11 @@ class CallCreate(BaseModel):
 
 
 class CallPatch(BaseModel):
-    status: CallStatus | None = None
+    status: CallStatus = CallStatus.requested
     scheduled_at: datetime | None = None
     meeting_url: HttpUrl | Literal[""] = ""
     assigned_agent_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
-    resolution_notes: str | None = Field(None, max_length=1500)
+    resolution_notes: str = Field("", max_length=1500)
 
 
 class Note(BaseModel):

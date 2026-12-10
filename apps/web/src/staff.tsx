@@ -312,12 +312,12 @@ function Overview({ basePath }: { basePath: string }) {
   ] as const
   return (
     <>
-      <PageTitle title="Overview" text="Monitor customer relationships and support activity across your workspace.">
+      <PageTitle overview title="Overview" text="Monitor customer relationships and support activity across your workspace.">
         <Link className="button primary" to={`${basePath}/tickets`}>View support requests</Link>
       </PageTitle>
       <div className="metric-grid">
         {tiles.map(([title, count, Icon]) => (
-          <article className="card metric" key={title}><Icon size={19}/><span>{title}</span><strong>{count}</strong></article>
+          <article className="card metric" key={title}><span className="metric-icon"><Icon size={18} aria-hidden/></span><span>{title}</span><strong>{count}</strong></article>
         ))}
       </div>
       <div className="dashboard-grid">

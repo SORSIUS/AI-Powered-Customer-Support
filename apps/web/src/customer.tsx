@@ -72,7 +72,7 @@ export function CustomerPortal() {
             </label>
           ) : (
             <div className="row wrap" style={{ paddingInline: 4 }}>
-              <Link className="button secondary" style={{ width: '100%', fontSize: 12, minHeight: 34 }} to="/business/create">
+              <Link className="button sidebar-action" to="/business/create">
                 <Building2 size={14}/> Create a business
               </Link>
             </div>
@@ -140,12 +140,12 @@ function CustomerDashboard() {
 
   return (
     <div className="stack">
-      <PageTitle title="Customer overview" text="Track your tickets, conversations, support calls, and contacted businesses.">
+      <PageTitle overview title="Customer overview" text="Track your tickets, conversations, support calls, and contacted businesses.">
         <Link className="button primary" to="/customer/businesses">Discover businesses</Link>
       </PageTitle>
       <div className="metric-grid">
         {tiles.map(([title, count, Icon]) => (
-          <article className="card metric" key={title}><Icon size={19}/><span>{title}</span><strong>{count}</strong></article>
+          <article className="card metric" key={title}><span className="metric-icon"><Icon size={18} aria-hidden/></span><span>{title}</span><strong>{count}</strong></article>
         ))}
       </div>
       <div className="dashboard-grid">
@@ -481,12 +481,13 @@ function CustomerCalls() {
   const businesses = useQuery({
     queryKey: ['public-businesses-for-call'],
     queryFn: () => api.json<PublicBusinessCard[]>('/public/businesses', { token: null }),
+    select: businesses => businesses.filter(business => business.channels.calls),
   })
   const [slug, setSlug] = useState('')
+  const target = businesses.data?.find(business => business.code === slug)?.code || businesses.data?.[0]?.code || ''
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const target = slug || businesses.data?.[0]?.code || ''
     if (!target) return
     const form = e.currentTarget
     const body = Object.fromEntries(new FormData(form))
@@ -502,7 +503,7 @@ function CustomerCalls() {
           {businesses.data?.length ? (
             <form className="stack" onSubmit={submit}>
               <label>Business
-                <select value={slug || businesses.data[0].code} onChange={e => setSlug(e.target.value)}>
+                <select aria-label="Business" value={target} onChange={e => setSlug(e.target.value)}>
                   {businesses.data.map(b => <option key={b.id} value={b.code}>{b.name}</option>)}
                 </select>
               </label>
@@ -512,7 +513,7 @@ function CustomerCalls() {
               <label>Notes<textarea name="notes" maxLength={1500} rows={3}/></label>
               <button className="primary" disabled={busy}>Request call</button>
             </form>
-          ) : <Empty>No public businesses available to call yet.</Empty>}
+          ) : businesses.data ? <Empty>No businesses in the directory currently offer support calls.</Empty> : <Load error={businesses.error}/>}
         </section>
 
         <section className="card section stack">
@@ -523,12 +524,16 @@ function CustomerCalls() {
                 <strong>{call.topic}</strong>
                 <small>{call.business_name} · {date(call.created_at)}</small>
                 {call.scheduled_at && <small>Scheduled: {date(call.scheduled_at)}</small>}
-                {call.meeting_url && <small><a href={call.meeting_url} target="_blank" rel="noreferrer">Join meeting link</a></small>}
+                {call.meeting_url && ['accepted', 'scheduled', 'in_progress'].includes(call.status) && <small><a href={call.meeting_url} target="_blank" rel="noreferrer">Join meeting link</a></small>}
                 {call.resolution_notes && <small>{call.resolution_notes}</small>}
               </div>
               <Badge value={call.status}/>
               {['requested', 'accepted', 'scheduled'].includes(call.status) && (
-                <button className="text-button danger" disabled={busy} onClick={() => void go(`/calls/${call.id}/cancel`, 'POST', undefined, 'Call request cancelled')}>
+                <button className="text-button danger" disabled={busy} onClick={() => {
+                  if (window.confirm(`Cancel the support call for “${call.topic}”?`)) {
+                    void go(`/calls/${call.id}/cancel`, 'POST', undefined, 'Call request cancelled')
+                  }
+                }}>
                   Cancel
                 </button>
               )}

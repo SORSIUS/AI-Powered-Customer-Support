@@ -11,7 +11,7 @@ import {
   type GuestHistory, type GuestSession, type PublicBusiness, type PublicBusinessCard, type Ticket, type User,
 } from '@relaydesk/types'
 import {
-  API_URL, Button, Card, Chips, confirm, err, Field, Messages, openAttachment, Page, Paragraph,
+  API_URL, Button, Card, Chips, confirm, DashboardHeader, DashboardMetrics, err, Field, Messages, openAttachment, Page, Paragraph,
   Pending, pickFile, styles, Title, useApp, useCustomerActions, useCustomerScoped,
 } from './core'
 
@@ -19,7 +19,7 @@ export type CustomerDetail =
   | { name: 'CustomerBusiness'; code: string }
   | { name: 'CustomerTicket'; id: string }
   | { name: 'CustomerConversation'; id: string }
-  | { name: 'CustomerAlerts' }
+  | { name: 'CustomerAlerts' | 'CustomerCalls' }
 
 type OpenCustomer = (detail: CustomerDetail) => void
 
@@ -30,21 +30,21 @@ function extractCode(text: string) {
 }
 
 export function CustomerHome({ open }: { open: OpenCustomer }) {
-  const { setMode } = useApp()
   const overview = useCustomerScoped<CustomerOverview>('/overview')
   const data = overview.data
   return (
     <Page refresh={() => void overview.refetch()} refreshing={overview.isRefetching}>
-      <Title>Customer portal</Title>
-      <Button title="Switch to Business Workspaces" secondary onPress={() => setMode('business')}/>
+      <DashboardHeader title="Customer overview" description="Follow your support tickets, conversations, and calls."/>
       {data ? (
         <>
+          <DashboardMetrics items={[
+            ['Open tickets', data.stats.open_tickets], ['Conversations', data.stats.conversations], ['Active calls', data.stats.active_calls],
+          ]}/>
           <View style={styles.row}>
-            <Card><Paragraph type="small">Open tickets</Paragraph><Paragraph type="large">{data.stats.open_tickets}</Paragraph></Card>
-            <Card><Paragraph type="small">Conversations</Paragraph><Paragraph type="large">{data.stats.conversations}</Paragraph></Card>
-            <Card><Paragraph type="small">Active calls</Paragraph><Paragraph type="large">{data.stats.active_calls}</Paragraph></Card>
+            <Button title="Support calls" secondary onPress={() => open({ name: 'CustomerCalls' })}/>
+            <Button title={data.stats.unread_notifications ? `Notifications (${data.stats.unread_notifications})` : 'Notifications'}
+              secondary onPress={() => open({ name: 'CustomerAlerts' })}/>
           </View>
-          <Button title="Notifications" secondary onPress={() => open({ name: 'CustomerAlerts' })}/>
           <Paragraph type="heading">Recent tickets</Paragraph>
           {data.recent_tickets.length ? data.recent_tickets.map(t => (
             <Card key={t.id} onPress={() => open({ name: 'CustomerTicket', id: t.id })}>
@@ -65,6 +65,31 @@ export function CustomerHome({ open }: { open: OpenCustomer }) {
   )
 }
 
+export function CustomerCallsScreen() {
+  const calls = useCustomerScoped<CallRequest[]>('/calls')
+  const { go, busy } = useCustomerActions()
+  const refresh = () => void calls.refetch()
+
+  return <Page refresh={refresh} refreshing={calls.isRefetching}>
+    <Title>Your support calls</Title>
+    {calls.data ? calls.data.length ? calls.data.map(call => (
+      <Card key={call.id}>
+        <Paragraph type="heading">{call.topic}</Paragraph>
+        <Paragraph type="small">{call.business_name} · {label(call.status)}</Paragraph>
+        {call.scheduled_at && <Paragraph>Scheduled {new Date(call.scheduled_at).toLocaleString()}</Paragraph>}
+        {!!call.resolution_notes && <Paragraph>{call.resolution_notes}</Paragraph>}
+        {call.meeting_url && /^https?:\/\//i.test(call.meeting_url) && ['accepted', 'scheduled', 'in_progress'].includes(call.status) &&
+          <Button title="Join meeting" onPress={() => {
+            void Linking.openURL(call.meeting_url).catch(error => Alert.alert('Could not open meeting', err(error)))
+          }}/>}
+        {['requested', 'accepted', 'scheduled'].includes(call.status) && <Button title="Cancel call request" secondary disabled={busy}
+          onPress={() => confirm('Cancel call request?', call.topic, () => void go(`/calls/${call.id}/cancel`, 'POST'))}/>}
+      </Card>
+    )) : <Card><Paragraph>No call requests yet. Open a business profile to request a call.</Paragraph></Card> :
+      <Pending error={calls.error} retry={refresh}/>}
+  </Page>
+}
+
 export function DiscoverBusinesses({ open }: { open: OpenCustomer }) {
   const { api } = useApp()
   const [q, setQ] = useState('')
@@ -79,7 +104,7 @@ export function DiscoverBusinesses({ open }: { open: OpenCustomer }) {
       {businesses.data ? businesses.data.length ? businesses.data.map(b => (
         <Card key={b.id} onPress={() => open({ name: 'CustomerBusiness', code: b.code })}>
           <Paragraph type="heading">{b.name}</Paragraph>
-          <Paragraph type="small">{b.category} · @{b.code}</Paragraph>
+          <Paragraph type="small">{b.category}</Paragraph>
           {!!b.description && <Paragraph>{b.description}</Paragraph>}
         </Card>
       )) : <Card><Paragraph>No public businesses match your search.</Paragraph></Card> : <Pending error={businesses.error}/>}
@@ -109,7 +134,7 @@ export function CustomerBusinessScreen({ code, open }: { code: string; open: Ope
   return (
     <Page>
       <Title>{b.name}</Title>
-      <Paragraph type="small">{b.category} · @{b.code}</Paragraph>
+      <Paragraph type="small">{b.category}</Paragraph>
       {!!b.description && <Paragraph>{b.description}</Paragraph>}
       <View style={styles.row}>
         <Button title="Start chat" disabled={busy} onPress={async () => {
@@ -275,8 +300,9 @@ export function CustomerAlertsScreen({ open }: { open: OpenCustomer }) {
           <Paragraph type="small">{a.business_name ? `${a.business_name} · ` : ''}{new Date(a.created_at).toLocaleString()}</Paragraph>
           <View style={styles.row}>
             <Button title="Open" secondary onPress={() => {
-              if (a.kind.startsWith('ticket')) open({ name: 'CustomerTicket', id: a.resource_id })
+              if (a.kind.startsWith('ticket') || a.kind === 'escalation') open({ name: 'CustomerTicket', id: a.resource_id })
               else if (a.kind === 'business_reply' || a.kind === 'agent_joined') open({ name: 'CustomerConversation', id: a.resource_id })
+              else if (a.kind === 'call_update') open({ name: 'CustomerCalls' })
               if (!a.read) void go(`/notifications/${a.id}/read`, 'POST')
             }}/>
             {!a.read && <Button title="Mark read" secondary disabled={busy} onPress={() => void go(`/notifications/${a.id}/read`, 'POST')}/>}

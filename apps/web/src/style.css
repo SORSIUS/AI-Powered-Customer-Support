@@ -8,6 +8,11 @@
   font-synthesis: none;
   --radius: 14px;
 }
+.route-loading {
+  max-width: 720px;
+  margin: 48px auto;
+  padding: 0 var(--padding);
+}
 .attachment-preview {
   display: grid;
   gap: 5px;
@@ -524,6 +529,15 @@ fieldset {
 .sidebar a {
   color: inherit;
 }
+.sidebar .sidebar-action {
+  width: 100%;
+  min-height: 36px;
+  font-size: 12px;
+  background: #274740;
+  border-color: #527569;
+  color: var(--overviewInk);
+}
+.sidebar .sidebar-action:hover { background: #355d51; }
 .sidebar > a {
   padding-left: 6px;
 }
@@ -664,20 +678,43 @@ fieldset {
   font-size: 11px;
   color: var(--teal);
 }
+.overview-title {
+  min-height: 156px;
+  padding: clamp(18px, 3vw, 34px);
+  border-radius: var(--radius);
+  background: radial-gradient(ellipse at 100% 0, #226556, transparent 70%), var(--overview);
+  color: var(--overviewInk);
+}
+.overview-title p { color: var(--overviewMuted); }
+.overview-title .button.primary {
+  background: var(--tealLight);
+  color: var(--sidebar);
+  border-color: transparent;
+}
+.overview-title .button.primary:hover { background: #fff; }
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 13px;
   margin-bottom: 16px;
 }
 .metric {
-  padding: 15px 17px;
+  min-width: 0;
+  min-height: 110px;
+  border-radius: var(--radius);
+  padding: var(--padding);
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 8px;
 }
-.metric svg {
+.metric .metric-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--controlRadius);
+  background: var(--tealLight);
   color: var(--teal);
   order: 2;
 }
@@ -1108,14 +1145,25 @@ summary {
   .sidebar nav {
     grid-column: span 2;
     display: flex;
+    min-width: 0;
     overflow: auto;
   }
   .sidebar nav a {
-    padding: 7px 8px;
+    min-height: 44px;
+    padding: 7px 10px;
   }
   .sidebar-foot {
-    display: none;
+    grid-column: span 2;
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0;
   }
+  .sidebar-foot > * {
+    min-height: 44px;
+    width: auto;
+    padding: 7px 8px;
+  }
+  .sidebar-foot button { width: auto; }
   .workspace-select {
     align-self: center;
   }
@@ -1173,6 +1221,10 @@ summary {
   display: grid;
   gap: 12px;
   border-top: 4px solid var(--brand-accent, var(--teal));
+}
+.directory-heading {
+  display: grid;
+  gap: 2px;
 }
 .biz-logo {
   width: 36px;

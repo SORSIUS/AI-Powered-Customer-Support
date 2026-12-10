@@ -96,11 +96,11 @@ The first Google sign-in creates a Relaydesk account. Subsequent sign-ins use Go
 
 ## Testing
 
-- Run `pytest -q` from `backend`. Set `RELAY_TEST_DATABASE` to a separate PostgreSQL database owned by a role without `BYPASSRLS` to exercise the database policies and WebSockets. Keep that database separate from production.
+- Run `python -m pytest -q` from `backend`. Set `RELAY_TEST_DATABASE` to a separate PostgreSQL database owned by a role without `BYPASSRLS` to exercise the database policies and WebSockets. Keep that database separate from production.
 - With a test Chroma server running, set `CHROMA_URL` and `RELAY_TEST_CHROMA=1`. Set `RELAY_TEST_REAL_EMBEDDINGS` to the local model cache directory to test real MiniLM vectors. Provider function calls in the automated suite use an HTTP test fixture.
 - Set `RELAY_TEST_LIVE_LLM=1` with an active model key and a test Chroma server to run the opt-in provider smoke test. Groq's default model uses [local function calling](https://console.groq.com/docs/tool-use/overview).
 - Run `npm run test:client`, `npm run typecheck` and `npm run build:web`. In `apps/mobile`, run `npx expo export --platform all` to check Android and iOS JavaScript bundles.
-- For the browser workflow, start the backend at port 8000 and run `npx playwright install chromium` and `npx playwright test`. Select an installed browser with `RELAY_BROWSER_CHANNEL` when appropriate. To create a Postman workspace, import the running service's `/openapi.json` and set the server and bearer credentials for the desired role.
+- For the browser workflow, start the backend at port 8000 with a migrated PostgreSQL test database so ticket and call updates reach both browser sessions over WebSockets and run `npx playwright install chromium` and `npx playwright test`. Select an installed browser with `RELAY_BROWSER_CHANNEL` when appropriate. To create a Postman workspace, import the running service's `/openapi.json` and set the server and bearer credentials for the desired role.
 - Follow the [demo plan](docs/demo.md) for a live provider, physical device and production verification.
 
 ## Deployment
