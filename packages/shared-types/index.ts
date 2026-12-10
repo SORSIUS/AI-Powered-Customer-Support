@@ -1,0 +1,31 @@
+export type Role = 'owner' | 'admin' | 'agent'
+export type User = { id: string; name: string; email: string }
+export type Session = { access_token: string; refresh_token: string; user: User }
+export type Workspace = { id: string; code: string; name: string; role: Role; description: string; accent: string; logo_url: string }
+export const statuses = ['open', 'in_progress', 'waiting_for_customer', 'escalated', 'resolved', 'closed'] as const
+export const priorities = ['low', 'medium', 'high', 'urgent'] as const
+export const categories = ['General Inquiry', 'Product Issue', 'Payment and Billing', 'Shipping and Delivery',
+  'Return and Refund', 'Technical Support', 'Complaint', 'Other'] as const
+export type Status = typeof statuses[number]
+export type Priority = typeof priorities[number]
+export type Ticket = { id: string; title: string; description: string; conversation_id: string; category: string; status: Status; priority: Priority; assignee_id: string | null; created_at: string; updated_at: string }
+export type TicketDetail = Ticket & { customer: Conversation; activity: { id: string; kind: string; body: string; created_at: string }[] }
+export type Conversation = { id: string; customer_name: string; customer_email: string; mode: 'ai' | 'human'; outcome: string; unread: boolean; updated_at: string }
+export type Source = { document: string; page: number | null }
+export type Message = { id: string; role: 'customer' | 'assistant' | 'human' | 'system'; body: string; sources: Source[]; attachment_name: string | null; created_at: string }
+export type ConversationDetail = Conversation & { messages: Message[] }
+export type Assistant = { name: string; welcome: string; behavior: string; fallback: string; suggestions: string[] }
+export type PublicBusiness = Pick<Workspace, 'name' | 'accent' | 'logo_url' | 'description'> & Pick<Assistant, 'welcome' | 'suggestions'> & { assistant: string }
+export type GuestSession = { token: string; id: string }
+export type GuestHistory = { mode: 'ai' | 'human'; messages: Message[]; tickets: Pick<Ticket, 'id' | 'title' | 'status'>[] }
+export type Action = 'message' | 'create_ticket' | 'request_human' | 'update_ticket'
+export type Answer = { body: string | null; sources?: Source[]; status: string }
+export type KnowledgeDocument = { id: string; name: string; kind: string; status: 'pending' | 'processing' | 'completed' | 'failed'; error: string; updated_at: string }
+export type Hit = Source & { id: string; text: string; score: number }
+export type Article = { title: string; content: string; kind: 'faq' | 'article' }
+export type Member = User & { user_id: string; role: Role }
+export type Alert = { id: string; title: string; kind: string; resource_id: string; read: boolean; created_at: string }
+export type Overview = { conversations: number; tickets: number; statuses: Partial<Record<Status, number>>; categories: Record<string, number>; priorities: Record<string, number>; documents: Record<string, number>; outcomes: Record<string, number>; ai_resolution_rate: number | null; recent: Ticket[] }
+export type Escalation = { id: string; reason: string; summary: string; resolved: boolean; ticket: Ticket }
+export type Execution = { id: string; route: string; status: string; created_at: string; tools: { id: string; name: string; outcome: string }[] }
+export const label = (value: string) => value.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase())

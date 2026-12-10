@@ -1,0 +1,105 @@
+x-backend: &backend
+  build:
+    context: ./backend
+    args:
+      WITH_LOCAL_EMBEDDINGS: ${WITH_LOCAL_EMBEDDINGS:-1}
+  environment: &backend-env
+    DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    WEB_URL: ${WEB_URL:-http://localhost:8080}
+    CHROMA_URL: ${CHROMA_URL:-http://chroma:8000}
+    LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+    LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-20b}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-minilm}
+    EMBEDDING_CACHE_DIR: /home/relay/models/minilm
+    EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+    EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+    CHUNK_SIZE: ${CHUNK_SIZE:-1000}
+    CHUNK_OVERLAP: ${CHUNK_OVERLAP:-160}
+    RETRIEVAL_COUNT: ${RETRIEVAL_COUNT:-5}
+    SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.46}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-}
+    EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: relay_bootstrap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/init-db.sh:/docker-entrypoint-initdb.d/01-relay.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U relay_bootstrap -d relay"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+  chroma:
+    image: chromadb/chroma:1.5.9
+    volumes:
+      - chroma-data:/data
+    restart: unless-stopped
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--forwarded-allow-ips", "*", "--ws-max-size", "2048"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    volumes:
+      - embedding-models:/home/relay/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 12s
+      timeout: 5s
+      retries: 8
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      chroma:
+        condition: service_started
+    restart: unless-stopped
+    volumes:
+      - embedding-models:/home/relay/models
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/web.Dockerfile
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:8080}
+    ports:
+      - "${WEB_BIND:-127.0.0.1:8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  chroma-data:
+  caddy-data:
+  caddy-config:
+  embedding-models:

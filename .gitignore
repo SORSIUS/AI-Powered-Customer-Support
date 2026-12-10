@@ -1,0 +1,17 @@
+.env
+.env.local
+.deps/
+.chroma/
+.cache/
+.pw/
+*.sqlite
+test-results/
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+.expo/
+*.apk
+*.aab
+coverage/

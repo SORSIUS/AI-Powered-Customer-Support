@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react'
+import { Alert, ScrollView, View } from 'react-native'
+import { categories, label, priorities, statuses, type Conversation, type ConversationDetail, type Escalation, type Member,
+  type Message, type Overview, type Ticket, type TicketDetail } from '@relaydesk/types'
+import { Button, Card, Chips, confirm, err, Field, Messages, openAttachment, Page, Paragraph, Pending, pickFile, styles, Title, useActions, useApp, useScoped } from './core'
+
+export type Detail = { name: 'Ticket' | 'Conversation' | 'Article'; id: string } | { name: 'Assistant' | 'Alerts' | 'Escalations' | 'Customer' }
+type Open = (detail: Detail) => void
+
+export function Home({ open }: { open: Open }) {
+  const overview = useScoped<Overview>('/overview')
+  const urgent = useScoped<Ticket[]>('/tickets?priority=urgent&active=true')
+  const conversations = useScoped<Conversation[]>('/conversations')
+  const refresh = () => { void overview.refetch(); void urgent.refetch(); void conversations.refetch() }
+  const data = overview.data
+  return <Page refresh={refresh} refreshing={overview.isRefetching}><Title>Support overview</Title>
+    {data ? <><View style={styles.row}>
+      <Card><Paragraph type="small">Open tickets</Paragraph><Paragraph type="large">{data.statuses.open || 0}</Paragraph></Card>
+      <Card><Paragraph type="small">Conversations</Paragraph><Paragraph type="large">{data.conversations}</Paragraph></Card>
+      <Card><Paragraph type="small">Escalations</Paragraph><Paragraph type="large">{data.statuses.escalated || 0}</Paragraph></Card>
+    </View>
+    <View style={styles.row}><Button title="Escalations" secondary onPress={() => open({ name: 'Escalations' })}/>
+      <Button title="Test assistant" secondary onPress={() => open({ name: 'Assistant' })}/>
+      <Button title="Notifications" secondary onPress={() => open({ name: 'Alerts' })}/></View>
+    <Paragraph type="heading">Urgent tickets</Paragraph>
+    {urgent.data ? urgent.data.length ? <ScrollView horizontal contentContainerStyle={styles.row}>{urgent.data.slice(0, 8).map(ticket =>
+      <TicketCard key={ticket.id} ticket={ticket} open={open}/>)}</ScrollView> : <Card><Paragraph>No urgent tickets.</Paragraph></Card> : <Pending error={urgent.error}/>}
+    <Paragraph type="heading">Recent conversations</Paragraph>
+    {conversations.data ? conversations.data.length ? conversations.data.slice(0, 6).map(item =>
+      <ConversationCard item={item} key={item.id} open={open}/>) : <Card><Paragraph>No customer conversations yet.</Paragraph></Card> :
+      <Pending error={conversations.error}/>}
+    <Card><Paragraph type="heading">AI support activity</Paragraph><Paragraph>Customer-confirmed AI resolutions: {data.outcomes.grounded ?? 0}</Paragraph>
+      <Paragraph type="small">AI resolution rate: {data.ai_resolution_rate === null ? 'Awaiting customer feedback' : `${Math.round(data.ai_resolution_rate * 100)}%`}</Paragraph></Card>
+    </> : <Pending error={overview.error} retry={refresh}/>}
+  </Page>
+}
+
+function TicketCard({ ticket, open }: { ticket: Ticket; open: Open }) {
+  return <Card accent={ticket.priority === 'urgent'} onPress={() => open({ name: 'Ticket', id: ticket.id })}>
+    <Paragraph type="heading">{ticket.title}</Paragraph><Paragraph type="small">{label(ticket.priority)} · {label(ticket.status)} · {ticket.category}</Paragraph>
+  </Card>
+}
+
+export function Tickets({ open }: { open: Open }) {
+  const [q, setQ] = useState('')
+  const [priority, setPriority] = useState('')
+  const [status, setStatus] = useState('')
+  const [page, setPage] = useState(0)
+  useEffect(() => { setPage(0) }, [q, priority, status])
+  const params = new URLSearchParams({ q, ...(priority ? { priority } : {}), ...(status ? { status } : {}), offset: String(page * 60) })
+  const data = useScoped<Ticket[]>(`/tickets?${params}`)
+  return <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}><Title>Tickets</Title>
+    <Field label="Search tickets" value={q} onChangeText={setQ} maxLength={150}/>
+    <Paragraph type="small">Priority</Paragraph><Chips options={['', ...priorities]} value={priority} onChange={setPriority}/>
+    <Paragraph type="small">Status</Paragraph><Chips options={['', ...statuses]} value={status} onChange={setStatus}/>
+    {data.data ? data.data.length ? data.data.map(ticket => <TicketCard ticket={ticket} key={ticket.id} open={open}/>) :
+      <Card><Paragraph>No tickets match these filters.</Paragraph></Card> : <Pending error={data.error} retry={() => void data.refetch()}/>}
+    {(page > 0 || data.data?.length === 60) && <View style={styles.row}>
+      <Button title="Previous" secondary onPress={() => setPage(page - 1)} disabled={!page}/>
+      <Button title="Next" secondary onPress={() => setPage(page + 1)} disabled={data.data?.length !== 60}/></View>}
+  </Page>
+}
+
+export function TicketScreen({ id, open }: { id: string; open: Open }) {
+  const path = `/tickets/${id}`
+  const data = useScoped<TicketDetail>(path)
+  const team = useScoped<Member[]>('/team')
+  const { go, busy } = useActions()
+  const [note, setNote] = useState('')
+  const [reason, setReason] = useState('')
+  const [section, setSection] = useState('details')
+  const ticket = data.data
+  const patch = (body: unknown) => { if (!busy) void go(path, 'PATCH', body) }
+  return <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}>
+    {ticket ? <><Title>{ticket.title}</Title><Paragraph>{ticket.description}</Paragraph>
+      <Paragraph type="small">{ticket.category} · #{ticket.id.slice(0, 8)}</Paragraph>
+      <Button title={`Open conversation with ${ticket.customer.customer_name}`} secondary onPress={() => open({ name: 'Conversation', id: ticket.conversation_id })}/>
+      <Chips options={['details', 'activity', 'escalation']} value={section} onChange={setSection}/>
+      {section === 'details' && <>
+        <Card><Paragraph type="heading">Status</Paragraph><Chips options={statuses.filter(item => item !== 'escalated' || ticket.status === item)}
+          value={ticket.status} onChange={status => patch({ status })}/></Card>
+        <Card><Paragraph type="heading">Priority</Paragraph><Chips options={priorities} value={ticket.priority} onChange={priority => patch({ priority })}/></Card>
+        <Card><Paragraph type="heading">Assignee</Paragraph>
+          <Button title={ticket.assignee_id ? 'Unassign ticket' : 'Unassigned'} secondary disabled={busy || !ticket.assignee_id} onPress={() => patch({ assignee_id: null })}/>
+          {team.data ? team.data.map(member =>
+            <Button key={member.id} title={member.name} secondary={ticket.assignee_id !== member.user_id} disabled={busy} onPress={() => patch({ assignee_id: member.user_id })}/>) :
+            <Pending error={team.error}/>}</Card>
+      </>}
+      {section === 'activity' && <><Card><Field label="Internal note" value={note} onChangeText={setNote} multiline maxLength={4000}/>
+        <Button title="Add note" disabled={busy || !note.trim()} onPress={async () => {
+          if (await go(`${path}/notes`, 'POST', { body: note })) setNote('')
+        }}/></Card>
+        {ticket.activity.length ? ticket.activity.map(item => <Card key={item.id}><Paragraph type="small">{label(item.kind)} · {new Date(item.created_at).toLocaleDateString()}</Paragraph>
+          <Paragraph>{item.body}</Paragraph></Card>) : <Paragraph>No activity yet.</Paragraph>}</>}
+      {section === 'escalation' && <Card><Field label="Reason for escalation" value={reason} onChangeText={setReason} multiline/>
+        <Button title="Escalate ticket" disabled={busy || !reason.trim()} onPress={() => confirm('Escalate ticket', 'Notify human support about this ticket?', async () => {
+          if (await go(`${path}/escalate`, 'POST', { body: reason })) setReason('')
+        })}/></Card>}
+    </> : <Pending error={data.error} retry={() => void data.refetch()}/>}
+  </Page>
+}
+
+function ConversationCard({ item, open }: { item: Conversation; open: Open }) {
+  return <Card accent={item.unread} onPress={() => open({ name: 'Conversation', id: item.id })}>
+    <Paragraph type="heading">{item.customer_name}{item.unread ? ' · Unread' : ''}</Paragraph>
+    <Paragraph type="small">{item.customer_email || 'Guest'} · {item.mode === 'ai' ? 'AI' : 'Human support'}</Paragraph>
+  </Card>
+}
+
+export function Inbox({ open }: { open: Open }) {
+  const [q, setQ] = useState('')
+  const [mode, setMode] = useState('')
+  const [unread, setUnread] = useState(false)
+  const [page, setPage] = useState(0)
+  useEffect(() => { setPage(0) }, [q, mode, unread])
+  const params = new URLSearchParams({ q, mode, unread: String(unread), offset: String(page * 60) })
+  const items = useScoped<Conversation[]>(`/conversations?${params}`)
+  return <Page refresh={() => void items.refetch()} refreshing={items.isRefetching}><Title>Inbox</Title>
+    <Field label="Search conversations" value={q} onChangeText={setQ} maxLength={120}/>
+    <View style={styles.row}><Chips options={['', 'ai', 'human']} value={mode} onChange={setMode}/>
+      <Button title="Unread" secondary={!unread} onPress={() => setUnread(!unread)}/></View>
+    {items.data ? items.data.length ? items.data.map(item => <ConversationCard key={item.id} item={item} open={open}/>) :
+      <Card><Paragraph>No conversations match these filters.</Paragraph></Card> : <Pending error={items.error} retry={() => void items.refetch()}/>}
+    {(page > 0 || items.data?.length === 60) && <View style={styles.row}>
+      <Button title="Previous" secondary onPress={() => setPage(page - 1)} disabled={!page}/>
+      <Button title="Next" secondary onPress={() => setPage(page + 1)} disabled={items.data?.length !== 60}/></View>}
+  </Page>
+}
+
+export function ConversationScreen({ id, open }: { id: string; open: Open }) {
+  const path = `/conversations/${id}`
+  const { api, space } = useApp()
+  const state = useScoped<ConversationDetail>(path)
+  const { go, busy } = useActions()
+  const [draft, setDraft] = useState('')
+  const [older, setOlder] = useState<Message[]>([])
+  const [last, setLast] = useState(false)
+  const [ticketForm, setTicketForm] = useState(false)
+  const [ticketTitle, setTicketTitle] = useState('')
+  const [ticketDetails, setTicketDetails] = useState('')
+  const [category, setCategory] = useState<string>(categories[0])
+  const [priority, setPriority] = useState<string>('medium')
+  const root = `/w/${space!.id}${path}`
+  const data = state.data
+  useEffect(() => {
+    void api.json(`${root}/read`, { method: 'POST' }).catch(() => {})
+  }, [api, root])
+  const seen = new Set(data?.messages.map(message => message.id))
+  return <Page refresh={() => void state.refetch()} refreshing={state.isRefetching}>
+    {data ? <><Title>{data.customer_name}</Title><Paragraph type="small">{data.customer_email || 'Guest'} · {data.mode === 'ai' ? 'AI handled' : 'Human handled'}</Paragraph>
+      {data.mode === 'ai' && <Button title="Take over conversation" secondary disabled={busy} onPress={() => confirm('Take over', 'Switch this conversation to human support?', () => {
+        void go(`${path}/takeover`, 'POST')
+      })}/>}
+      {!last && data.messages.length === 100 && <Button title="Load earlier messages" secondary onPress={async () => {
+        try {
+          const result = await api.json<ConversationDetail>(`${root}?offset=${100 + older.length}`)
+          setOlder([...result.messages, ...older]); setLast(result.messages.length < 100)
+        } catch (error) { Alert.alert('Could not load messages', err(error)) }
+      }}/>}
+      <Messages items={[...older.filter(message => !seen.has(message.id)), ...data.messages]}
+        open={item => void openAttachment(api, `${root}/attachments/${item.id}`, item.attachment_name!)}/>
+      <Button title={ticketForm ? 'Hide ticket form' : 'Create support ticket'} secondary onPress={() => setTicketForm(!ticketForm)}/>
+      {ticketForm && <Card>
+        <Field label="Ticket title" value={ticketTitle} onChangeText={setTicketTitle} maxLength={160}/>
+        <Field label="Issue details" value={ticketDetails} onChangeText={setTicketDetails} multiline maxLength={4000}/>
+        <Paragraph type="small">Category</Paragraph><Chips options={categories} value={category} onChange={setCategory}/>
+        <Paragraph type="small">Priority</Paragraph><Chips options={priorities} value={priority} onChange={setPriority}/>
+        <Button title="Create ticket" disabled={busy || ticketTitle.trim().length < 3 || !ticketDetails.trim()} onPress={async () => {
+          const result = await go<Ticket>(`${path}/tickets`, 'POST', { title: ticketTitle, description: ticketDetails, category, priority })
+          if (result) { setTicketForm(false); setTicketTitle(''); setTicketDetails(''); open({ name: 'Ticket', id: result.result.id }) }
+        }}/></Card>}
+      {data.mode === 'human' && <><Field label="Reply" value={draft} onChangeText={setDraft} multiline maxLength={4000}/>
+        <View style={styles.row}><Button title="Send reply" disabled={busy || !draft.trim()} onPress={async () => {
+          if (await go(`${path}/messages`, 'POST', { body: draft })) setDraft('')
+        }}/><Button title="Attach file" secondary disabled={busy} onPress={async () => {
+          try { const form = await pickFile(true); if (form) await go(`${path}/attachments`, 'POST', form) }
+          catch (error) { Alert.alert('Could not attach file', err(error)) }
+        }}/></View></>}
+    </> : <Pending error={state.error} retry={() => void state.refetch()}/>}
+  </Page>
+}
+
+export function EscalationScreen({ open }: { open: Open }) {
+  const data = useScoped<Escalation[]>('/escalations')
+  const { go, busy } = useActions()
+  return <Page refresh={() => void data.refetch()} refreshing={data.isRefetching}><Title>Escalations</Title>
+    {data.data ? data.data.length ? data.data.map(item => <Card key={item.id}>
+      <Paragraph type="heading">{item.ticket.title}</Paragraph><Paragraph>{item.reason}</Paragraph>
+      <Paragraph type="small">{item.summary}</Paragraph><Paragraph type="small">{item.resolved ? 'Resolved' : 'Needs support'}</Paragraph>
+      <View style={styles.row}><Button title="View ticket" secondary onPress={() => open({ name: 'Ticket', id: item.ticket.id })}/>
+        {!item.resolved && <Button title="Resolve" disabled={busy} onPress={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' })}/>}</View>
+    </Card>) : <Card><Paragraph>No escalations yet.</Paragraph></Card> : <Pending error={data.error}/>}
+  </Page>
+}

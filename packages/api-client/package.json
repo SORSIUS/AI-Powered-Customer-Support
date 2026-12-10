@@ -1,0 +1,1 @@
+{"name":"@relaydesk/api","private":true,"version":"1.0.0","main":"index.ts","types":"index.ts","dependencies":{"@relaydesk/types":"1.0.0"}}

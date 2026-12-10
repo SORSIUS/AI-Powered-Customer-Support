@@ -1,0 +1,12 @@
+.git
+.deps
+.chroma
+.pw
+.node
+.venv
+.env
+.env.local
+**/node_modules
+**/dist
+**/.expo
+**/__pycache__
