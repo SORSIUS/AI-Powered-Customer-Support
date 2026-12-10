@@ -47,7 +47,6 @@ def work_push(tenant):
     with transaction(tenant) as db:
         push = db.scalar(select(Notification).where(
             Notification.tenant_id == tenant,
-            Notification.audience == "staff",
             Notification.push_status == "pending",
             or_(
                 Notification.attempts == 0,

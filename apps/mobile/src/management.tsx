@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Alert, Share, View } from 'react-native'
-import Constants from 'expo-constants'
-import * as Notifications from 'expo-notifications'
 import { label, type Alert as AlertRow, type Answer, type Article, type Assistant, type Execution, type KnowledgeDocument, type User, type Workspace } from '@relaydesk/types'
 import { Button, Card, Chips, confirm, err, Field, Page, Paragraph, Pending, pickFile, Sources, styles, Title, useActions, useApp, useScoped } from './core'
 import { notificationDestination, type Detail } from './queue'
+import { getSupportPushToken } from './push'
 
 type Open = (detail: Detail) => void
 const canEdit = (space: Workspace) => space.role === 'owner' || space.role === 'admin'
@@ -117,16 +116,9 @@ export function Profile({ open, updateUser, saveDevice }: { open: Open; updateUs
   const [name, setName] = useState(session!.user.name)
   async function enablePush() {
     try {
-      await Notifications.setNotificationChannelAsync('default', { name: 'Support alerts', importance: Notifications.AndroidImportance.DEFAULT })
-      const permission = await Notifications.requestPermissionsAsync()
-      const projectId = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId
-      if (permission.status !== 'granted' || !projectId) {
-        Alert.alert('Push setup required', 'Allow notifications on the device and use an EAS build with an Expo project ID.')
-        return
-      }
-      const result = await Notifications.getExpoPushTokenAsync({ projectId })
-      await api.json(`/w/${space!.id}/devices`, { method: 'POST', body: { token: result.data } })
-      await saveDevice(space!.id, result.data)
+      const token = await getSupportPushToken()
+      await api.json(`/w/${space!.id}/devices`, { method: 'POST', body: { token } })
+      await saveDevice(space!.id, token)
       await go('/preferences', 'PUT', { push: true })
       Alert.alert('Push notifications enabled')
     } catch (error) { Alert.alert('Push is unavailable', err(error)) }

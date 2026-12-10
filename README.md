@@ -119,6 +119,8 @@ docker compose -f docker-compose.yml -f infrastructure/compose.production.yml up
 
 Create a Relaydesk project in the Expo dashboard and copy its project UUID. Sign in with `eas login` from `apps/mobile` and set `EXPO_PUBLIC_EAS_PROJECT_ID` in the same terminal before running EAS commands so the dynamic app config resolves the project. Add both public Expo values to the EAS `preview` and `production` environments you use for builds. Configure Android FCM v1 and iOS APNs credentials for push delivery. [Expo environment variables](https://docs.expo.dev/eas/environment-variables/)
 
+After upgrading the staging database, use a newly installed preview build and sign in as a customer. In **Profile → Account settings**, tap **Enable push on this device** and allow notifications. From a separate business account, reply to that customer or request ticket confirmation. The push opens the customer notification inbox, and the bell shows unread updates while the app is open. Pausing mobile push in web or mobile account settings preserves the in-app inbox.
+
 ```sh
 eas build --platform android --profile preview
 eas build --platform ios --profile production

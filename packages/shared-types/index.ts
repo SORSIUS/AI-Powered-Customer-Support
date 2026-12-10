@@ -62,6 +62,8 @@ export const statuses = [
   'assigned',
   'in_progress',
   'waiting_for_customer',
+  'confirm_resolution',
+  'confirm_closure',
   'awaiting_business',
   'escalated',
   'resolved',
@@ -310,4 +312,10 @@ export type AuditEntry = {
 }
 export const ticketRef = (ticket: { id: string; reference?: string }) =>
   ticket.reference || `TKT-${ticket.id.slice(-4).toUpperCase()}`
-export const label = (value: string) => value.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase())
+export function needsTicketConfirmation(status: string) {
+  return status === 'confirm_resolution' || status === 'confirm_closure'
+}
+
+export const label = (value: string) => value === 'confirm_resolution' ? 'Awaiting resolution confirmation'
+  : value === 'confirm_closure' ? 'Awaiting closure confirmation'
+    : value.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase())

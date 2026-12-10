@@ -816,14 +816,26 @@ fieldset {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  background: white;
+  background: var(--sidebarPanel);
+  color: var(--ink);
   text-align: left;
-  padding: 10px 7px;
-  gap: 5px;
+  padding: 12px;
+  gap: 12px;
 }
 .alert-row.unread {
   background: var(--accentSoft);
   font-weight: 650;
+}
+.alert-row > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.alert-row > .row { flex-wrap: wrap; }
+.badge-confirm_resolution,
+.badge-confirm_closure {
+  background: var(--yellowLight);
+  color: var(--yellow);
 }
 .alert-row span {
   font-size: 11px;

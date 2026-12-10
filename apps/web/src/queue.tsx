@@ -2,7 +2,7 @@ import { useContext, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, Copy, Flag, Paperclip, Phone, Send, Users, X } from 'lucide-react'
 import {
-  callStatuses, categories, label, priorities, statuses, ticketRef,
+  callStatuses, categories, label, needsTicketConfirmation, priorities, statuses, ticketRef,
   type CallRequest, type Conversation, type ConversationDetail, type CustomerCRMDetail,
   type CustomerRecord, type Escalation, type Member, type Message, type Ticket, type TicketDetail,
 } from '@relaydesk/types'
@@ -150,8 +150,9 @@ function TicketPanel({ id, close }: { id: string; close: () => void }) {
               <p className="muted">{ticket.category}</p>
               <label>Status
                 <select aria-label="Ticket status" value={ticket.status} disabled={busy} onChange={e => patch({ status: e.target.value })}>
-                  {statuses.filter(item => item !== 'escalated' || ticket.status === item).map(item => (
-                    <option key={item} value={item}>{label(item)}</option>
+                  {statuses.filter(item => ticket.status === item || (item !== 'escalated' && !needsTicketConfirmation(item))).map(item => (
+                    <option key={item} value={item}>{ticket.customer_user_id && item !== ticket.status && (item === 'resolved' || item === 'closed')
+                      ? (item === 'resolved' ? 'Request resolution confirmation' : 'Request closure confirmation') : label(item)}</option>
                   ))}
                 </select>
               </label>
@@ -349,8 +350,8 @@ export function Escalations() {
               <p className="muted">{item.summary}</p>
               <small>{item.ticket.assignee_id ? 'Assigned' : 'Unassigned'}</small>
               {!item.resolved && (
-                <button className="secondary" disabled={busy} onClick={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' }, 'Escalation resolved')}>
-                  Resolve escalation
+                <button className="secondary" disabled={busy} onClick={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' }, item.ticket.customer_user_id ? 'Confirmation requested' : 'Escalation resolved')}>
+                  {item.ticket.customer_user_id ? 'Request resolution' : 'Resolve escalation'}
                 </button>
               )}
             </article>

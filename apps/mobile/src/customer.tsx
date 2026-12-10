@@ -5,21 +5,22 @@ import * as Linking from 'expo-linking'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { subscribe } from '@relaydesk/api'
 import {
-  categories, label, priorities, ticketRef,
+  categories, label, needsTicketConfirmation, priorities, ticketRef,
   type Action, type Alert as AlertRow, type CallRequest, type CustomerConversationDetail,
-  type CustomerConversationSummary, type CustomerOverview, type CustomerTicketDetail,
+  type CustomerConversationSummary, type CustomerOverview, type CustomerPreferences, type CustomerTicketDetail,
   type GuestHistory, type GuestSession, type PublicBusiness, type PublicBusinessCard, type Ticket, type User,
 } from '@relaydesk/types'
 import {
   API_URL, Button, Card, Chips, confirm, DashboardHeader, DashboardMetrics, err, Field, Messages, openAttachment, Page, Paragraph,
   Pending, pickFile, styles, Title, useApp, useCustomerActions, useCustomerScoped,
 } from './core'
+import { getSupportPushToken } from './push'
 
 export type CustomerDetail =
   | { name: 'CustomerBusiness'; code: string }
   | { name: 'CustomerTicket'; id: string }
   | { name: 'CustomerConversation'; id: string }
-  | { name: 'CustomerAlerts' | 'CustomerCalls' }
+  | { name: 'CustomerAlerts' | 'CustomerCalls' | 'CustomerHistory' }
 
 type OpenCustomer = (detail: CustomerDetail) => void
 
@@ -35,16 +36,15 @@ export function CustomerHome({ open }: { open: OpenCustomer }) {
   return (
     <Page refresh={() => void overview.refetch()} refreshing={overview.isRefetching}>
       <DashboardHeader title="Customer overview" description="Follow your support tickets, conversations, and calls."/>
+      <View style={styles.row}>
+        <Button title="Support calls" secondary onPress={() => open({ name: 'CustomerCalls' })}/>
+        <Button title="Support history" secondary onPress={() => open({ name: 'CustomerHistory' })}/>
+      </View>
       {data ? (
         <>
           <DashboardMetrics items={[
             ['Open tickets', data.stats.open_tickets], ['Conversations', data.stats.conversations], ['Active calls', data.stats.active_calls],
           ]}/>
-          <View style={styles.row}>
-            <Button title="Support calls" secondary onPress={() => open({ name: 'CustomerCalls' })}/>
-            <Button title={data.stats.unread_notifications ? `Notifications (${data.stats.unread_notifications})` : 'Notifications'}
-              secondary onPress={() => open({ name: 'CustomerAlerts' })}/>
-          </View>
           <Paragraph type="heading">Recent tickets</Paragraph>
           {data.recent_tickets.length ? data.recent_tickets.map(t => (
             <Card key={t.id} onPress={() => open({ name: 'CustomerTicket', id: t.id })}>
@@ -207,6 +207,16 @@ export function CustomerTicketDetailScreen({ id }: { id: string }) {
           <Title>{ticketRef(t)} · {t.title}</Title>
           <Paragraph type="small">{t.business?.name} · {label(t.status)} · {label(t.priority)}</Paragraph>
           <Paragraph>{t.description}</Paragraph>
+          {needsTicketConfirmation(t.status) && (
+            <Card accent>
+              <Paragraph type="heading">{t.status === 'confirm_closure' ? 'Can we close this ticket?' : 'Is your issue resolved?'}</Paragraph>
+              <Paragraph>The support team is waiting for your confirmation.</Paragraph>
+              <Button title={t.status === 'confirm_closure' ? 'Yes, close ticket' : 'Yes, issue resolved'} disabled={busy}
+                onPress={() => void go(`/tickets/${t.id}/confirmation`, 'POST', { status: t.status, accepted: true })}/>
+              <Button title="I still need help" secondary disabled={busy}
+                onPress={() => void go(`/tickets/${t.id}/confirmation`, 'POST', { status: t.status, accepted: false })}/>
+            </Card>
+          )}
           {(t.status === 'resolved' || t.status === 'closed') && (
             <Button title="Reopen ticket" secondary disabled={busy} onPress={() => void go(`/tickets/${t.id}/reopen`, 'POST')}/>
           )}
@@ -223,28 +233,16 @@ export function CustomerTicketDetailScreen({ id }: { id: string }) {
 
 export function CustomerMessagesTab({ open }: { open: OpenCustomer }) {
   const convs = useCustomerScoped<CustomerConversationSummary[]>('/conversations')
-  const calls = useCustomerScoped<CallRequest[]>('/calls')
-  const { go, busy } = useCustomerActions()
   return (
-    <Page refresh={() => { void convs.refetch(); void calls.refetch() }} refreshing={convs.isRefetching}>
-      <Title>Messages &amp; Calls</Title>
-      <Paragraph type="heading">Conversations</Paragraph>
+    <Page refresh={() => void convs.refetch()} refreshing={convs.isRefetching}>
+      <Title>Messages</Title>
+      <Button title="Support calls" secondary onPress={() => open({ name: 'CustomerCalls' })}/>
       {convs.data ? convs.data.length ? convs.data.map(c => (
         <Card key={c.id} onPress={() => open({ name: 'CustomerConversation', id: c.id })}>
           <Paragraph type="heading">{c.business_name}</Paragraph>
           <Paragraph type="small">{c.mode === 'ai' ? 'AI Assistant' : 'Human support'}</Paragraph>
         </Card>
-      )) : <Card><Paragraph>No conversations yet.</Paragraph></Card> : <Pending error={convs.error}/>}
-      <Paragraph type="heading">Support calls</Paragraph>
-      {calls.data ? calls.data.length ? calls.data.map(call => (
-        <Card key={call.id}>
-          <Paragraph type="heading">{call.topic}</Paragraph>
-          <Paragraph type="small">{call.business_name} · {label(call.status)}</Paragraph>
-          {['requested', 'accepted', 'scheduled'].includes(call.status) && (
-            <Button title="Cancel call" secondary disabled={busy} onPress={() => void go(`/calls/${call.id}/cancel`, 'POST')}/>
-          )}
-        </Card>
-      )) : <Card><Paragraph>No call requests yet.</Paragraph></Card> : <Pending error={calls.error}/>}
+      )) : <Card><Paragraph>No conversations yet.</Paragraph></Card> : <Pending error={convs.error} retry={() => void convs.refetch()}/>}
     </Page>
   )
 }
@@ -308,32 +306,102 @@ export function CustomerAlertsScreen({ open }: { open: OpenCustomer }) {
             {!a.read && <Button title="Mark read" secondary disabled={busy} onPress={() => void go(`/notifications/${a.id}/read`, 'POST')}/>}
           </View>
         </Card>
-      )) : <Card><Paragraph>No notifications yet.</Paragraph></Card> : <Pending error={alerts.error}/>}
+      )) : <Card><Paragraph>No notifications yet.</Paragraph></Card> : <Pending error={alerts.error} retry={() => void alerts.refetch()}/>}
     </Page>
   )
 }
 
-export function CustomerProfileTab() {
+export function CustomerHistoryScreen({ open }: { open: OpenCustomer }) {
+  const tickets = useCustomerScoped<Ticket[]>('/tickets')
+  const conversations = useCustomerScoped<CustomerConversationSummary[]>('/conversations')
+  const calls = useCustomerScoped<CallRequest[]>('/calls')
+  const error = tickets.error || conversations.error || calls.error
+  const refresh = () => { void tickets.refetch(); void conversations.refetch(); void calls.refetch() }
+  return <Page refresh={refresh} refreshing={tickets.isRefetching || conversations.isRefetching || calls.isRefetching}>
+    <Title>Support history</Title>
+    {tickets.data && conversations.data && calls.data ? <>
+      <Paragraph type="heading">Tickets</Paragraph>
+      {tickets.data.length ? tickets.data.map(ticket => <Card key={ticket.id}
+        onPress={() => open({ name: 'CustomerTicket', id: ticket.id })}>
+        <Paragraph type="heading">{ticketRef(ticket)} · {ticket.title}</Paragraph>
+        <Paragraph type="small">{label(ticket.status)}</Paragraph>
+      </Card>) : <Card><Paragraph>No tickets yet.</Paragraph></Card>}
+      <Paragraph type="heading">Conversations and calls</Paragraph>
+      {conversations.data.map(conversation => <Card key={conversation.id}
+        onPress={() => open({ name: 'CustomerConversation', id: conversation.id })}>
+        <Paragraph type="heading">{conversation.business_name}</Paragraph>
+        <Paragraph type="small">{label(conversation.outcome)}</Paragraph>
+      </Card>)}
+      {calls.data.map(call => <Card key={call.id} onPress={() => open({ name: 'CustomerCalls' })}>
+        <Paragraph type="heading">{call.topic}</Paragraph>
+        <Paragraph type="small">{call.business_name} · {label(call.status)}</Paragraph>
+      </Card>)}
+      {!conversations.data.length && !calls.data.length && <Card><Paragraph>No conversations or calls yet.</Paragraph></Card>}
+    </> : <Pending error={error} retry={refresh}/>}
+  </Page>
+}
+
+const contactMethods = ['chat', 'ticket', 'call', 'email'] as const
+
+export function CustomerProfileTab({ saveDevice }: { saveDevice: (token: string) => Promise<void> }) {
   const { api, session, logout, setMode, theme, setTheme } = useApp()
+  const prefs = useCustomerScoped<CustomerPreferences>('/preferences', { live: false })
+  const { go, busy } = useCustomerActions()
   const [name, setName] = useState(session!.user.name)
   const [phone, setPhone] = useState(session!.user.phone || '')
+  const [avatar, setAvatar] = useState(session!.user.avatar_url || '')
+  const [bio, setBio] = useState(session!.user.bio || '')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [enablingPush, setEnablingPush] = useState(false)
+
+  async function enablePush(preferences: CustomerPreferences) {
+    setEnablingPush(true)
+    try {
+      const token = await getSupportPushToken()
+      await saveDevice(token)
+      await api.json('/customer/devices', { method: 'POST', body: { token } })
+      if (!preferences.push_notifications && !await go('/preferences', 'PUT', { ...preferences, push_notifications: true })) return
+      Alert.alert('Push notifications enabled on this device')
+    } catch (error) { Alert.alert('Push is unavailable', err(error)) }
+    finally { setEnablingPush(false) }
+  }
+
   return (
     <Page>
       <Title>My profile</Title>
       <Card>
         <Field label="Name" value={name} onChangeText={setName} maxLength={120}/>
         <Field label="Phone" value={phone} onChangeText={setPhone} maxLength={40}/>
+        <Field label="Avatar URL" value={avatar} onChangeText={setAvatar} autoCapitalize="none" keyboardType="url"/>
+        <Field label="Bio / Support context" value={bio} onChangeText={setBio} maxLength={500} multiline/>
         <Paragraph type="small">{session!.user.email}</Paragraph>
-        <Button title="Save profile" secondary disabled={!name.trim()} onPress={async () => {
+        <Button title="Save profile" secondary disabled={savingProfile || !name.trim()} onPress={async () => {
+          setSavingProfile(true)
           try {
-            const updated = await api.json<User>('/customer/profile', { method: 'PATCH', body: { name, phone } })
+            const updated = await api.json<User>('/customer/profile', { method: 'PATCH', body: { name, phone, avatar_url: avatar.trim(), bio } })
             api.updateUser(updated); Alert.alert('Profile updated')
           } catch (e) { Alert.alert('Failed', err(e)) }
+          finally { setSavingProfile(false) }
         }}/>
+      </Card>
+      <Card>
+        <Paragraph type="heading">Account settings</Paragraph>
+        {prefs.data ? <>
+          <Paragraph type="small">{prefs.data.push_notifications ? 'Account push allowed' : 'Account push paused'}</Paragraph>
+          <Button title="Enable push on this device" secondary disabled={busy || enablingPush} onPress={() => void enablePush(prefs.data!)}/>
+          <Button title={prefs.data.push_notifications ? 'Pause account push' : 'Resume account push'} secondary
+            disabled={busy || enablingPush} onPress={() => void go('/preferences', 'PUT', { ...prefs.data, push_notifications: !prefs.data!.push_notifications })}/>
+          <Button title={prefs.data.email_notifications ? 'Turn off email preference' : 'Turn on email preference'} secondary
+            disabled={busy || enablingPush} onPress={() => void go('/preferences', 'PUT', { ...prefs.data, email_notifications: !prefs.data!.email_notifications })}/>
+          <Paragraph type="small">Preferred contact channel</Paragraph>
+          <View style={styles.row}>{contactMethods.map(method => <Button key={method} title={label(method)} secondary
+            selected={prefs.data!.preferred_contact_method === method} disabled={busy || enablingPush}
+            onPress={() => void go('/preferences', 'PUT', { ...prefs.data, preferred_contact_method: method })}/>)}</View>
+        </> : <Pending error={prefs.error} retry={() => void prefs.refetch()}/>}
       </Card>
       <Card><Paragraph type="heading">Theme</Paragraph><Chips options={['system', 'light', 'dark']} value={theme} onChange={setTheme}/></Card>
       <Button title="Switch to Business Workspaces" secondary onPress={() => setMode('business')}/>
-      <Button title="Sign out" secondary onPress={() => void logout()}/>
+      <Button title="Sign out" secondary disabled={enablingPush || savingProfile || busy} onPress={() => void logout()}/>
     </Page>
   )
 }

@@ -5,12 +5,22 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from .config import settings
-from .models import Activity, AuditLog, Device, Escalation, Member, Notification, Preference, Ticket
+from .db import set_customer
+from .models import Activity, AuditLog, CustomerDevice, CustomerPreference, Device, Escalation, Member, Notification, Preference, Ticket
 from .schemas import Status
 from .security import ticket_reference
 
 logger = logging.getLogger(__name__)
-ACTIVE = tuple(status for status in Status if status not in (Status.resolved, Status.closed))
+CONFIRMATION_TARGETS = {Status.confirm_resolution: Status.resolved, Status.confirm_closure: Status.closed}
+CONFIRMATION_REQUESTS = {target: pending for pending, target in CONFIRMATION_TARGETS.items()}
+ACTIVE = tuple(status for status in Status if status not in CONFIRMATION_REQUESTS)
+
+
+def resolve_escalation(db, ticket):
+    escalation = db.scalar(select(Escalation).where(Escalation.tenant_id == ticket.tenant_id,
+                                                    Escalation.ticket_id == ticket.id))
+    if escalation:
+        escalation.resolved = True
 
 
 def find_owned(db, model, tenant, identifier, *, lock=False):
@@ -64,7 +74,7 @@ def notify_customer(db, tenant, customer_user_id, kind, title, resource, *, link
         return
     db.add(Notification(
         tenant_id=tenant, user_id=customer_user_id, audience="customer",
-        kind=kind, title=title, resource_id=resource, link=link, push_status="skipped",
+        kind=kind, title=title, resource_id=resource, link=link,
     ))
 
 
@@ -131,14 +141,23 @@ def escalate(db, conversation, ticket, reason, summary):
 
 
 def deliver_push(db, notification):
-    if notification.audience != "staff":
-        notification.push_status = "skipped"
-        return
-    preference = db.scalar(select(Preference).where(Preference.tenant_id == notification.tenant_id,
-                                                   Preference.user_id == notification.user_id))
-    devices = list(db.scalars(select(Device).where(Device.tenant_id == notification.tenant_id,
-                                                  Device.user_id == notification.user_id)))
-    if not devices or (preference and not preference.push):
+    if notification.audience == "customer":
+        set_customer(db, notification.user_id)
+        preference = db.scalar(select(CustomerPreference).where(CustomerPreference.user_id == notification.user_id))
+        allowed = preference is None or preference.push_notifications
+        devices = list(db.scalars(select(CustomerDevice).where(CustomerDevice.user_id == notification.user_id))) if allowed else []
+        # Keep ticket and account details off the lock screen and out of the push payload.
+        body = "You have a new support update."
+        data = {"audience": "customer"}
+    else:
+        preference = db.scalar(select(Preference).where(Preference.tenant_id == notification.tenant_id,
+                                                       Preference.user_id == notification.user_id))
+        allowed = preference is None or preference.push
+        devices = list(db.scalars(select(Device).where(Device.tenant_id == notification.tenant_id,
+                                                       Device.user_id == notification.user_id))) if allowed else []
+        body = notification.title
+        data = {"kind": notification.kind, "id": notification.resource_id, "tenant_id": notification.tenant_id}
+    if not devices:
         notification.push_status = "skipped"
         return
     notification.attempts += 1
@@ -151,9 +170,7 @@ def deliver_push(db, notification):
         for start in range(0, len(devices), 100):
             batch = devices[start:start + 100]
             response = httpx.post("https://exp.host/--/api/v2/push/send", headers=headers, timeout=12, json=[
-                {"to": device.token, "title": "Relaydesk", "body": notification.title,
-                 "data": {"kind": notification.kind, "id": notification.resource_id,
-                          "tenant_id": notification.tenant_id}}
+                {"to": device.token, "title": "Relaydesk", "body": body, "data": data}
                 for device in batch
             ])
             response.raise_for_status()

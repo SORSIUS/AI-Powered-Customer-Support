@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Alert, ScrollView, View } from 'react-native'
-import { callStatuses, categories, label, priorities, statuses, ticketRef, type CallRequest, type Conversation, type ConversationDetail, type CustomerCRMDetail, type CustomerRecord, type Escalation, type Member,
+import { callStatuses, categories, label, needsTicketConfirmation, priorities, statuses, ticketRef, type CallRequest, type Conversation, type ConversationDetail, type CustomerCRMDetail, type CustomerRecord, type Escalation, type Member,
   type Message, type Overview, type Ticket, type TicketDetail } from '@relaydesk/types'
 import { Button, Card, Chips, confirm, DashboardHeader, DashboardMetrics, err, Field, Messages, openAttachment, Page, Paragraph, Pending, pickFile, styles, Title, useActions, useApp, useScoped } from './core'
 
@@ -96,7 +96,9 @@ export function TicketScreen({ id, open }: { id: string; open: Open }) {
       <Button title={`Open conversation with ${ticket.customer.customer_name}`} secondary onPress={() => open({ name: 'Conversation', id: ticket.conversation_id })}/>
       <Chips options={['details', 'activity', 'escalation']} value={section} onChange={setSection}/>
       {section === 'details' && <>
-        <Card><Paragraph type="heading">Status</Paragraph><Chips options={statuses.filter(item => item !== 'escalated' || ticket.status === item)}
+        <Card><Paragraph type="heading">Status</Paragraph>
+          {ticket.customer_user_id && <Paragraph type="small">The customer must confirm resolution or closure.</Paragraph>}
+          <Chips options={statuses.filter(item => ticket.status === item || (item !== 'escalated' && !needsTicketConfirmation(item)))}
           value={ticket.status} onChange={status => patch({ status })}/></Card>
         <Card><Paragraph type="heading">Priority</Paragraph><Chips options={priorities} value={ticket.priority} onChange={priority => patch({ priority })}/></Card>
         <Card><Paragraph type="heading">Assignee</Paragraph>
@@ -207,7 +209,7 @@ export function EscalationScreen({ open }: { open: Open }) {
       <Paragraph type="heading">{item.ticket.title}</Paragraph><Paragraph>{item.reason}</Paragraph>
       <Paragraph type="small">{item.summary}</Paragraph><Paragraph type="small">{item.resolved ? 'Resolved' : 'Needs support'}</Paragraph>
       <View style={styles.row}><Button title="View ticket" secondary onPress={() => open({ name: 'Ticket', id: item.ticket.id })}/>
-        {!item.resolved && <Button title="Resolve" disabled={busy} onPress={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' })}/>}</View>
+        {!item.resolved && <Button title={item.ticket.customer_user_id ? "Request resolution" : "Resolve"} disabled={busy} onPress={() => void go(`/tickets/${item.ticket.id}`, 'PATCH', { status: 'resolved' })}/>}</View>
     </Card>) : <Card><Paragraph>No escalations yet.</Paragraph></Card> : <Pending error={data.error}/>}
   </Page>
 }

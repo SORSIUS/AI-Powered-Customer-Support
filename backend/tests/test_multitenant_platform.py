@@ -10,7 +10,8 @@ from sqlalchemy import select
 from app import rag, worker
 from app.config import settings
 from app.db import transaction
-from app.models import BlobCleanup, BusinessInvitation, Document, now
+from app.models import BlobCleanup, BusinessInvitation, CustomerDevice, Document, now
+from app.support import notify_customer
 from app.worker import work_document
 from test_support import API, account, guest, request, scripted_llm
 
@@ -218,6 +219,61 @@ def test_onboarding_invitations_and_reserved_codes(client):
     request(client, "GET", f"/w/{biz['id']}/overview", token=customer["access_token"], expected=404)
 
 
+def test_customer_push_is_opt_in_per_device_and_respects_account_preferences(client, monkeypatch):
+    customer = account(client, "Push customer")
+    other = account(client, "Other customer")
+    business = create_business(client, account(client, "Push owner"), "Push support", f"push-{uuid4().hex[:8]}")
+    tenant = business["id"]
+    customer_id = customer["user"]["id"]
+    customer_auth = customer["access_token"]
+    other_auth = other["access_token"]
+    device = {"token": "ExpoPushToken[customer-qa]"}
+    other_device = {"token": "ExpoPushToken[other-qa]"}
+    sent = []
+
+    def send(url, *, json, **kwargs):
+        sent.extend(json)
+        return httpx.Response(200, request=httpx.Request("POST", url),
+                              json={"data": [{"status": "ok"} for _ in json]})
+
+    monkeypatch.setattr("app.support.httpx.post", send)
+
+    def notify_and_dispatch():
+        with transaction(tenant) as db:
+            notify_customer(db, tenant, customer_id, "ticket_status", "Private ticket details", uuid4().hex)
+        while worker.work_push(tenant):
+            pass
+
+    request(client, "POST", "/customer/devices", expected=401, json=device)
+    request(client, "POST", "/customer/devices", token=other_auth, expected=204, json=other_device)
+    notify_and_dispatch()
+    assert sent == []
+
+    for _ in range(2):
+        request(client, "POST", "/customer/devices", token=customer_auth, expected=204, json=device)
+    request(client, "DELETE", "/customer/devices", token=other_auth, expected=204, json=device)
+    with transaction(customer=other["user"]["id"]) as db:
+        if db.bind.dialect.name == "postgresql":
+            assert db.get(CustomerDevice, (customer_id, device["token"])) is None
+    notify_and_dispatch()
+    assert sent == [{
+        "to": device["token"], "title": "Relaydesk", "body": "You have a new support update.",
+        "data": {"audience": "customer"},
+    }]
+
+    request(client, "PUT", "/customer/preferences", token=customer_auth, json={"push_notifications": False})
+    notify_and_dispatch()
+    assert len(sent) == 1
+    alerts = request(client, "GET", "/customer/notifications", token=customer_auth)
+    assert len(alerts) == 3 and all(row["title"] == "Private ticket details" for row in alerts)
+    assert request(client, "GET", "/customer/notifications", token=other_auth) == []
+
+    request(client, "PUT", "/customer/preferences", token=customer_auth, json={"push_notifications": True})
+    request(client, "DELETE", "/customer/devices", token=customer_auth, expected=204, json=device)
+    notify_and_dispatch()
+    assert len(sent) == 1
+
+
 def test_directory_tickets_crm_calls_and_cross_tenant_isolation(client):
     cust_a = account(client, "Customer A")
     cust_b = account(client, "Customer B")
@@ -310,8 +366,26 @@ def test_directory_tickets_crm_calls_and_cross_tenant_isolation(client):
         token=agent_x["access_token"], json={"status": "resolved"},
     )
     cust_a_detail = request(client, "GET", f"/customer/tickets/{t_ax['id']}", token=cust_a["access_token"])
-    assert cust_a_detail["status"] == "resolved"
+    assert cust_a_detail["status"] == "confirm_resolution"
     assert cust_a_detail["messages"][-1]["body"] == "Refund issued for duplicate charge."
+    confirmation = f"/customer/tickets/{t_ax['id']}/confirmation"
+    staff_ticket = f"/w/{biz_x['id']}/tickets/{t_ax['id']}"
+    yes = {"status": "confirm_resolution", "accepted": True}
+    request(client, "POST", confirmation, token=cust_b["access_token"], expected=404, json=yes)
+    request(client, "POST", confirmation, token=cust_a["access_token"], expected=409,
+            json={"status": "confirm_closure", "accepted": True})
+    assert request(client, "PATCH", staff_ticket, token=agent_x["access_token"],
+                   json={"status": "resolved"})["status"] == "confirm_resolution"
+    assert request(client, "POST", confirmation, token=cust_a["access_token"],
+                   json={**yes, "accepted": False})["status"] == "awaiting_business"
+    assert request(client, "PATCH", staff_ticket, token=agent_x["access_token"],
+                   json={"status": "closed"})["status"] == "confirm_closure"
+    assert request(client, "POST", confirmation, token=cust_a["access_token"],
+                   json={"status": "confirm_closure", "accepted": True})["status"] == "closed"
+    request(client, "POST", confirmation, token=cust_a["access_token"], expected=409, json=yes)
+    assert request(client, "POST", f"/customer/tickets/{t_ax['id']}/reopen", token=cust_a["access_token"])["status"] == "reopened"
+    request(client, "PATCH", staff_ticket, token=agent_x["access_token"], json={"status": "resolved"})
+    assert request(client, "POST", confirmation, token=cust_a["access_token"], json=yes)["status"] == "resolved"
 
     cust_a_alerts = request(client, "GET", "/customer/notifications", token=cust_a["access_token"])
     assert any(a["resource_id"] == t_ax["id"] for a in cust_a_alerts)

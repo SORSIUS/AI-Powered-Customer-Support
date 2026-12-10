@@ -62,6 +62,8 @@ class Status(StrEnum):
     progress = "in_progress"
     waiting = "waiting_for_customer"
     awaiting_business = "awaiting_business"
+    confirm_resolution = "confirm_resolution"
+    confirm_closure = "confirm_closure"
     escalated = "escalated"
     resolved = "resolved"
     closed = "closed"

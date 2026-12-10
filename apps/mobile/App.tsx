@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, AppState } from 'react-native'
+import { Alert, AppState, Pressable, Text, View } from 'react-native'
 import { DarkTheme, DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
@@ -10,12 +10,12 @@ import * as SecureStore from 'expo-secure-store'
 import * as SplashScreen from 'expo-splash-screen'
 import * as Notifications from 'expo-notifications'
 import { Api } from '@relaydesk/api'
-import type { Session, Workspace } from '@relaydesk/types'
+import type { CustomerOverview, Session, Workspace } from '@relaydesk/types'
 import { Authenticate, Workspaces } from './src/auth'
-import { API_URL, AppContext, type AppMode, Button, err, useApp, useCustomerLive, usePalette, useWorkspaceLive } from './src/core'
+import { API_URL, AppContext, type AppMode, Button, err, useApp, useCustomerLive, useCustomerScoped, usePalette, useWorkspaceLive } from './src/core'
 import {
   Customer, CustomerAlertsScreen, CustomerCallsScreen, CustomerBusinessScreen, CustomerConversationDetailScreen,
-  type CustomerDetail, CustomerHome, CustomerMessagesTab, CustomerProfileTab,
+  type CustomerDetail, CustomerHistoryScreen, CustomerHome, CustomerMessagesTab, CustomerProfileTab,
   CustomerTicketDetailScreen, CustomerTicketsTab, DiscoverBusinesses,
 } from './src/customer'
 import { Alerts, ArticleScreen, AssistantScreen, Knowledge, Profile } from './src/management'
@@ -31,9 +31,11 @@ type Routes = {
   Escalations: undefined; Assistant: undefined; Alerts: undefined
   CustomerPortal: undefined; CustomerBusiness: { code: string }
   CustomerTicket: { id: string }; CustomerConversation: { id: string }; CustomerAlerts: undefined; CustomerCalls: undefined
+  CustomerHistory: undefined
 }
 type Tabs = { Home: undefined; Inbox: undefined; Tickets: undefined; Knowledge: undefined; Profile: undefined }
 type CustomerTabs = { Overview: undefined; Discover: undefined; Tickets: undefined; Messages: undefined; Profile: undefined }
+const customerDevice = 'customer'
 
 const Stack = createNativeStackNavigator<Routes>()
 const Tab = createBottomTabNavigator<Tabs>()
@@ -97,7 +99,7 @@ export default function App() {
     try {
       const devices = JSON.parse(await SecureStore.getItemAsync('relay.devices') || '{}') as Record<string, string>
       const results = await Promise.allSettled(Object.entries(devices).map(([id, token]) =>
-        api.json(`/w/${id}/devices`, { method: 'DELETE', body: { token } })))
+        api.json(id === customerDevice ? '/customer/devices' : `/w/${id}/devices`, { method: 'DELETE', body: { token } })))
       if (results.every(result => result.status === 'fulfilled')) await SecureStore.deleteItemAsync('relay.devices')
     } catch { /* The server-side session is revoked below even if device storage fails. */ }
     try { await api.logout() } catch (error) { Alert.alert('Signed out on this device', err(error)) }
@@ -119,11 +121,26 @@ export default function App() {
   )
 }
 
+function CustomerBell({ open }: { open: () => void }) {
+  const p = usePalette()
+  const overview = useCustomerScoped<CustomerOverview>('/overview', { live: false })
+  const unread = overview.data?.stats.unread_notifications ?? 0
+  return <Pressable accessibilityRole="button"
+    accessibilityLabel={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+    onPress={open} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+    <Ionicons name="notifications-outline" size={24} color={p.ink}/>
+    {unread > 0 && <Text style={{ position: 'absolute', top: 2, right: 0, borderRadius: 10, paddingHorizontal: 4,
+      backgroundColor: p.accentFill, color: '#fff', fontSize: 11, fontWeight: '700' }}>{unread > 99 ? '99+' : unread}</Text>}
+  </Pressable>
+}
+
 function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => Promise<void> }) {
   const { api, session, space, mode, setMode } = useApp()
   const p = usePalette()
   const navigation = useNavigationContainerRef<Routes>()
   const query = useQueryClient()
+  const [navigationReady, setNavigationReady] = useState(false)
+  const lastResponse = Notifications.useLastNotificationResponse()
   useWorkspaceLive()
   useCustomerLive()
   const initial = p.dark ? DarkTheme : DefaultTheme
@@ -148,6 +165,7 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
     if (detail.name === 'CustomerConversation') navigation.navigate('CustomerConversation', { id: detail.id })
     if (detail.name === 'CustomerAlerts') navigation.navigate('CustomerAlerts')
     if (detail.name === 'CustomerCalls') navigation.navigate('CustomerCalls')
+    if (detail.name === 'CustomerHistory') navigation.navigate('CustomerHistory')
   }
 
   useEffect(() => {
@@ -165,8 +183,23 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
     return () => listener.remove()
   }, [mode, navigation, query, session?.user.id, space])
 
+  useEffect(() => {
+    if (lastResponse?.notification.request.content.data.audience !== 'customer' || !navigationReady) return
+    if (!session) {
+      Notifications.clearLastNotificationResponse()
+      return
+    }
+    if (mode !== 'customer') {
+      setMode('customer')
+      return
+    }
+    void query.invalidateQueries({ queryKey: ['customer', session.user.id] })
+    navigation.navigate('CustomerAlerts')
+    Notifications.clearLastNotificationResponse()
+  }, [lastResponse, mode, navigation, navigationReady, query, session, setMode])
+
   return (
-    <NavigationContainer ref={navigation} theme={theme}>
+    <NavigationContainer ref={navigation} theme={theme} onReady={() => setNavigationReady(true)}>
       <Stack.Navigator screenOptions={{ headerBackTitle: 'Back' }}>
         {!session ? (
           <Stack.Screen name="Welcome" options={{
@@ -183,7 +216,10 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
           <Stack.Group>
             <Stack.Screen name="CustomerPortal" options={{
               title: 'Customer Portal',
-              headerRight: () => <Button title="Business" secondary onPress={() => setMode('business')}/>,
+              headerRight: () => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <CustomerBell open={() => openCustomer({ name: 'CustomerAlerts' })}/>
+                <Button title="Business" secondary onPress={() => setMode('business')}/>
+              </View>,
             }}>
               {() => (
                 <CTab.Navigator screenOptions={({ route }) => ({
@@ -195,7 +231,8 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
                   <CTab.Screen name="Discover">{() => <DiscoverBusinesses open={openCustomer}/>}</CTab.Screen>
                   <CTab.Screen name="Tickets">{() => <CustomerTicketsTab open={openCustomer}/>}</CTab.Screen>
                   <CTab.Screen name="Messages">{() => <CustomerMessagesTab open={openCustomer}/>}</CTab.Screen>
-                  <CTab.Screen name="Profile" component={CustomerProfileTab}/>
+                  <CTab.Screen name="Profile">{() => <CustomerProfileTab
+                    saveDevice={token => saveDevice(customerDevice, token)}/>}</CTab.Screen>
                 </CTab.Navigator>
               )}
             </Stack.Screen>
@@ -209,6 +246,9 @@ function Navigator({ saveDevice }: { saveDevice: (id: string, token: string) => 
               {({ route }) => <CustomerConversationDetailScreen id={route.params.id} open={openCustomer}/>}
             </Stack.Screen>
             <Stack.Screen name="CustomerCalls" component={CustomerCallsScreen} options={{ title: 'Support calls' }}/>
+            <Stack.Screen name="CustomerHistory" options={{ title: 'Support history' }}>
+              {() => <CustomerHistoryScreen open={openCustomer}/>}
+            </Stack.Screen>
             <Stack.Screen name="CustomerAlerts" options={{ title: 'Notifications' }}>
               {() => <CustomerAlertsScreen open={openCustomer}/>}
             </Stack.Screen>

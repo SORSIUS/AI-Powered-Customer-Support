@@ -183,10 +183,11 @@ test('runs full two-sided customer & business workflows with isolation', async (
     await expect(replyAlert.getByRole('button', { name: 'Mark read' })).toHaveCount(0)
     let releaseRefresh!: () => void
     const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve })
-    await custPage.route('**/api/v1/auth/refresh', async route => {
+    const refreshRoute = '**/api/v1/auth/refresh'
+    await custPage.route(refreshRoute, async route => {
       await refreshGate
       await route.continue()
-    }, { times: 1 })
+    })
     const createTicket = custPage.getByRole('button', { name: 'Create support ticket' })
     try {
       await custPage.goto(new URL(`/businesses/${code}`, page.url()).href)
@@ -195,6 +196,7 @@ test('runs full two-sided customer & business workflows with isolation', async (
       releaseRefresh()
     }
     await createTicket.click()
+    await custPage.unroute(refreshRoute)
     await custPage.getByLabel('Subject').fill('Order missing item')
     await custPage.getByLabel('Description').fill('One notebook is missing from my box.')
     await custPage.getByRole('button', { name: 'Submit ticket' }).click()
@@ -214,6 +216,22 @@ test('runs full two-sided customer & business workflows with isolation', async (
     // The independent customer session receives the PostgreSQL-driven event and updates without a reload.
     await expect.poll(() => customerEvents.includes('changed')).toBe(true)
     await expect(custPage.getByText('In progress', { exact: true })).toBeVisible()
+    const status = page.getByRole('combobox', { name: 'Ticket status', exact: true })
+    await status.selectOption('resolved')
+    await expect(status).toHaveValue('confirm_resolution')
+    await custPage.getByRole('button', { name: 'I still need help' }).click()
+    await expect(status).toHaveValue('awaiting_business')
+    await status.selectOption('closed')
+    await expect(status).toHaveValue('confirm_closure')
+    await custPage.getByRole('button', { name: 'Yes, close ticket' }).click()
+    await expect(status).toHaveValue('closed')
+    await custPage.getByRole('link', { name: /^Notifications, \d+ unread$/ }).click()
+    const confirmationAlert = custPage.locator('.alert-row').filter({ hasText: /Please confirm whether .* can be marked closed/ })
+    await expect(confirmationAlert).toBeVisible()
+    await confirmationAlert.getByRole('button', { name: 'Mark read' }).click()
+    await expect(confirmationAlert.getByRole('button', { name: 'Mark read' })).toHaveCount(0)
+    await confirmationAlert.getByRole('link', { name: 'Open', exact: true }).click()
+    await expect(custPage.getByRole('heading', { name: /TKT-[A-F0-9]{4} · Order missing item/ })).toBeVisible()
 
     if (process.env.RELAY_SCREENSHOTS) {
       await page.screenshot({ path: `${process.env.RELAY_SCREENSHOTS}/support-workspace.png`, fullPage: true })

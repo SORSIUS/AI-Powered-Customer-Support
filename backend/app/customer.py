@@ -1,15 +1,20 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .agents import AgentRun
 from .db import transaction
-from .models import Activity, Business, CallRequest, Conversation, CustomerPreference, Message, Notification, Ticket, User, now
+from .models import Activity, Business, CallRequest, Conversation, CustomerDevice, CustomerPreference, Message, Notification, Ticket, User, now
 from .public import public_directory_card
 from .rag import load_upload
-from .schemas import CallCreate, Chat, CustomerFeedback, CustomerPreferenceInput, CustomerTicketCreate, Profile, Status
+from .schemas import CallCreate, Chat, CustomerFeedback, CustomerPreferenceInput, CustomerTicketCreate, DeviceInput, Profile, Status
 from .security import business_by_code, limit, public_user, require_support_channel, staff_id, ticket_reference
 from .storage import store_blob
-from .support import ACTIVE, activity, call_view, create_ticket, message_view, notify, ticket_view
+from .support import ACTIVE, CONFIRMATION_TARGETS, activity, call_view, create_ticket, message_view, notify, resolve_escalation, ticket_view
 from .workspace import assistant_for, download, timeline
 
 router = APIRouter(prefix="/customer", tags=["Customer portal"])
@@ -84,7 +89,7 @@ def overview(customer_id: str = Depends(staff_id)):
 
         open_count = sum(1 for t in tickets if t.status in ACTIVE)
         resolved_count = sum(1 for t in tickets if t.status in (Status.resolved, Status.closed))
-        awaiting_count = sum(1 for t in tickets if t.status == Status.waiting)
+        awaiting_count = sum(1 for t in tickets if t.status == Status.waiting or t.status in CONFIRMATION_TARGETS)
         active_calls = [c for c in calls if c.status in ("requested", "accepted", "scheduled", "in_progress")]
 
         return {
@@ -127,9 +132,12 @@ def update_profile(data: Profile, customer_id: str = Depends(staff_id)):
     with transaction() as db:
         user = db.get(User, customer_id)
         user.name = data.name
-        user.phone = data.phone.strip()
-        user.avatar_url = str(data.avatar_url) if data.avatar_url else ""
-        user.bio = data.bio.strip()
+        if "phone" in data.model_fields_set:
+            user.phone = data.phone.strip()
+        if "avatar_url" in data.model_fields_set:
+            user.avatar_url = str(data.avatar_url) if data.avatar_url else ""
+        if "bio" in data.model_fields_set:
+            user.bio = data.bio.strip()
         if data.default_mode:
             user.default_mode = data.default_mode
         return public_user(user)
@@ -506,6 +514,34 @@ def reply_to_ticket(ticket_id: str, data: Chat, request: Request, customer_id: s
         return message_view(message)
 
 
+class TicketConfirmation(BaseModel):
+    status: Literal[Status.confirm_resolution, Status.confirm_closure]
+    accepted: bool
+
+
+@router.post("/tickets/{ticket_id}/confirmation")
+def confirm_ticket(ticket_id: str, data: TicketConfirmation, customer_id: str = Depends(staff_id)):
+    tenant_id, tid = _owned_ticket(customer_id, ticket_id)
+    with transaction(tenant_id, customer=customer_id) as db:
+        ticket = db.scalar(select(Ticket).where(
+            Ticket.id == tid, Ticket.customer_user_id == customer_id,
+        ).with_for_update())
+        if ticket is None:
+            raise HTTPException(404, "Ticket not found")
+        if ticket.status != data.status:
+            raise HTTPException(409, "This confirmation request has changed. Open the ticket again.")
+        ticket.status = CONFIRMATION_TARGETS[data.status] if data.accepted else Status.awaiting_business
+        if data.accepted:
+            resolve_escalation(db, ticket)
+        message = (f"Customer confirmed the ticket can be marked {ticket.status}" if data.accepted else
+                   "Customer still needs help with this ticket")
+        activity(db, ticket, "customer", "ticket_update", message)
+        notify(db, tenant_id, "ticket_update", f"{message} · {ticket_reference(tid)}", tid,
+               user_id=ticket.assignee_id)
+        db.flush()
+        return ticket_view(ticket)
+
+
 @router.post("/tickets/{ticket_id}/reopen")
 def reopen_ticket(ticket_id: str, customer_id: str = Depends(staff_id)):
     tenant_id, tid = _owned_ticket(customer_id, ticket_id)
@@ -669,6 +705,22 @@ def cancel_call(call_id: str, customer_id: str = Depends(staff_id)):
             user_id=call.assigned_agent_id,
         )
         return call_view(call)
+
+
+@router.post("/devices", status_code=204)
+def register_device(data: DeviceInput, request: Request, customer_id: str = Depends(staff_id)):
+    limit(request, "customer-device", 10, subject=customer_id)
+    with transaction(customer=customer_id) as db:
+        insert = postgres_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
+        db.execute(insert(CustomerDevice).values(user_id=customer_id, token=data.token).on_conflict_do_nothing())
+
+
+@router.delete("/devices", status_code=204)
+def unregister_device(data: DeviceInput, customer_id: str = Depends(staff_id)):
+    with transaction(customer=customer_id) as db:
+        device = db.get(CustomerDevice, (customer_id, data.token))
+        if device:
+            db.delete(device)
 
 
 @router.get("/notifications")

@@ -23,8 +23,8 @@ from .schemas import (
 from .security import Scope, digest, limit, staff_scope, ticket_reference
 from .storage import queue_blob_cleanup, read_blob, store_blob
 from .support import (
-    ACTIVE, activity, audit, call_view, conversation_view, create_ticket, find_owned,
-    message_view, notify, notify_customer, ticket_view, view,
+    ACTIVE, CONFIRMATION_REQUESTS, CONFIRMATION_TARGETS, activity, audit, call_view, conversation_view,
+    create_ticket, find_owned, message_view, notify, notify_customer, resolve_escalation, ticket_view, view,
 )
 
 router = APIRouter(prefix="/w/{workspace_id}", tags=["Staff workspace"])
@@ -388,6 +388,8 @@ def change_ticket(ticket_id: str, data: TicketPatch, scope: Scope = scoped):
     row = owned(scope, Ticket, ticket_id, lock=True)
     if data.status == Status.escalated and row.status != Status.escalated:
         raise HTTPException(422, "Use an escalation with a reason to escalate this ticket")
+    if data.status in CONFIRMATION_TARGETS and data.status != row.status:
+        raise HTTPException(422, "Request confirmation by choosing Resolved or Closed")
     status_changed = False
     for field, value in data.model_dump(exclude_unset=True).items():
         if field != "assignee_id" and value is None:
@@ -403,20 +405,22 @@ def change_ticket(ticket_id: str, data: TicketPatch, scope: Scope = scoped):
             notify(scope.db, scope.business.id, "urgent_ticket", "A ticket was marked urgent", row.id,
                    user_id=row.assignee_id)
         if field == "status":
+            if row.customer_user_id:
+                value = CONFIRMATION_REQUESTS.get(value, value)
+            if value == row.status:
+                continue
             status_changed = True
         setattr(row, field, value)
         activity(scope.db, row, scope.user_id, field, f"{field.replace('_', ' ')} set to {value or 'unassigned'}")
     if status_changed and row.customer_user_id:
-        notify_customer(
-            scope.db, scope.business.id, row.customer_user_id, "ticket_status",
-            f"Ticket {ticket_reference(row.id)} is now {row.status.replace('_', ' ')}",
-            row.id, link=f"/customer/tickets/{row.id}",
-        )
-    if row.status in (Status.resolved, Status.closed):
-        escalation = scope.db.scalar(select(Escalation).where(Escalation.tenant_id == scope.business.id,
-                                                             Escalation.ticket_id == row.id))
-        if escalation:
-            escalation.resolved = True
+        ref = ticket_reference(row.id)
+        target = CONFIRMATION_TARGETS.get(row.status)
+        title = (f"Please confirm whether {ref} can be marked {target}" if target else
+                 f"Ticket {ref} is now {row.status.replace('_', ' ')}")
+        notify_customer(scope.db, scope.business.id, row.customer_user_id, "ticket_status",
+                        title, row.id, link=f"/customer/tickets/{row.id}")
+    if row.status in CONFIRMATION_REQUESTS:
+        resolve_escalation(scope.db, row)
     scope.db.flush()
     return ticket_view(row)
 

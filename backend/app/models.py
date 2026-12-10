@@ -45,6 +45,12 @@ class CustomerPreference(Record, Base):
     preferred_contact_method: Mapped[str] = mapped_column(String(20), default="chat")
 
 
+class CustomerDevice(Base):
+    __tablename__ = "customer_devices"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    token: Mapped[str] = mapped_column(String(140), primary_key=True)
+
+
 class Business(Record, Base):
     __tablename__ = "businesses"
     code: Mapped[str] = mapped_column(String(60), unique=True)

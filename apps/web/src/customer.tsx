@@ -6,7 +6,7 @@ import {
   Paperclip, Phone, Send, Settings, Star, Ticket as TicketIcon, User as UserIcon,
 } from 'lucide-react'
 import {
-  label, statuses, ticketRef,
+  label, needsTicketConfirmation, statuses, ticketRef,
   type Action, type Alert, type CallRequest, type CustomerConversationDetail,
   type CustomerConversationSummary, type CustomerOverview, type CustomerPreferences,
   type CustomerTicketDetail, type PublicBusinessCard, type Ticket, type User, type Workspace,
@@ -278,6 +278,21 @@ function CustomerTicketView() {
           )}
         </div>
       </PageTitle>
+
+      {needsTicketConfirmation(ticket.status) && (
+        <section className="card section stack">
+          <h2>{ticket.status === 'confirm_closure' ? 'Can we close this ticket?' : 'Is your issue resolved?'}</h2>
+          <p>The support team is waiting for your confirmation.</p>
+          <div className="row wrap">
+            <button className="primary" disabled={busy} onClick={() => void go(
+              `/tickets/${ticket.id}/confirmation`, 'POST', { status: ticket.status, accepted: true }, 'Confirmation sent',
+            )}>{ticket.status === 'confirm_closure' ? 'Yes, close ticket' : 'Yes, issue resolved'}</button>
+            <button className="secondary" disabled={busy} onClick={() => void go(
+              `/tickets/${ticket.id}/confirmation`, 'POST', { status: ticket.status, accepted: false }, 'Ticket returned to support',
+            )}>I still need help</button>
+          </div>
+        </section>
+      )}
 
       <div className="dashboard-grid align-top">
         <section className="card section stack">
@@ -656,7 +671,7 @@ function CustomerSettings() {
           <label className="checkbox">
             <input type="checkbox" disabled={busy} checked={prefs.data.push_notifications}
               onChange={e => void go('/preferences', 'PUT', { ...prefs.data, push_notifications: e.target.checked }, 'Preferences saved')}/>
-            Push &amp; in-app notifications
+            Mobile push notifications
           </label>
           <label>Preferred contact channel
             <select value={prefs.data.preferred_contact_method} disabled={busy}
