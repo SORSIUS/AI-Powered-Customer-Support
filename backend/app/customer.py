@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from .agents import AgentRun
+from .agents import AgentRun, awaiting_ticket_details
 from .db import transaction
 from .models import Activity, Business, CallRequest, Conversation, CustomerDevice, CustomerPreference, Message, Notification, Ticket, User, now
 from .public import public_directory_card
@@ -291,7 +291,7 @@ def send_conversation_message(conversation_id: str, data: Chat, request: Request
         db.add(Message(tenant_id=tenant_id, conversation_id=conv_id, sender_user_id=customer_id, role="customer", body=data.body))
         row.unread, row.updated_at = True, now()
         notify(db, tenant_id, "new_message", f"New message from {row.customer_name}", conv_id)
-        if row.mode == "human" and data.action not in ("update_ticket", "create_ticket"):
+        if row.mode == "human" and data.action not in ("update_ticket", "create_ticket") and not awaiting_ticket_details(history):
             return {"body": None, "sources": [], "status": "human"}
         assistant = assistant_for(db, tenant_id)
         result = AgentRun(db, row, data, history, assistant).run()

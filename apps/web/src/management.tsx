@@ -7,7 +7,7 @@ import {
 } from '@relaydesk/types'
 import { useQueryClient } from '@tanstack/react-query'
 import { date, errorText, ToastContext, useActions, useScopeQuery, useSession, useWorkspace } from './data'
-import { Badge, Empty, Load, PageTitle, Sources } from './ui'
+import { AssistantText, Badge, Empty, Load, PageTitle, Sources } from './ui'
 
 const dataOf = (event: FormEvent<HTMLFormElement>) => Object.fromEntries(new FormData(event.currentTarget))
 const manage = (space: Workspace) => space.role === 'owner' || space.role === 'admin'
@@ -153,9 +153,7 @@ export function AssistantScreen() {
           </form>
           {answer && <div className="bubble assistant">
             <Badge value={answer.status}/>
-            <p>{answer.body?.split(/(\*\*[^*\r\n]+\*\*)/g).map((part, index) =>
-              index % 2 ? <strong key={index}>{part.slice(2, -2)}</strong> : part
-            )}</p>
+            <AssistantText body={answer.body}/>
             <Sources sources={answer.sources || []}/>
           </div>}
         </section>

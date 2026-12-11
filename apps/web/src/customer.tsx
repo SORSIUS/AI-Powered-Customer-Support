@@ -399,7 +399,7 @@ function CustomerConversationView() {
 
   async function send(action: Action, ticket_id?: string, text = draft) {
     if (!text.trim() || busy) return
-    if (action !== 'message' && !window.confirm(
+    if (action !== 'message' && (action !== 'create_ticket' || draft.trim()) && !window.confirm(
       action === 'request_human' ? 'Request a human support agent for this chat?' : 'Open a support ticket with these details?',
     )) return
     setBusy(true); setFailure('')
@@ -450,7 +450,9 @@ function CustomerConversationView() {
           <button className="primary icon" disabled={busy || !draft.trim()} aria-label="Send message"><Send size={18}/></button>
         </form>
         <div className="row wrap">
-          <button className="text-button" disabled={busy || !draft.trim()} onClick={() => void send('create_ticket')}>Open ticket</button>
+          <button className="text-button" disabled={busy} onClick={() => void send('create_ticket', undefined, draft.trim() || 'Open a ticket')}>
+            {busy ? 'Please wait…' : 'Open ticket'}
+          </button>
           {conv.mode !== 'human' && (
             <button className="text-button" disabled={busy} onClick={() => void send('request_human', undefined, draft || 'Please connect me with a human support agent.')}>
               Request human agent

@@ -457,6 +457,11 @@ def test_postgres_vector_isolation_and_cookie_session_lifecycle(client, monkeypa
     hits_y = request(client, "GET", f"/w/{biz_y['id']}/knowledge/search?q=warranty", token=owner_y["access_token"])
     assert len(hits_x) == 1 and "24 months" in hits_x[0]["text"]
     assert len(hits_y) == 1 and "99 years" in hits_y[0]["text"]
+    with monkeypatch.context() as lexical_test:
+        lexical_test.setattr(rag, "_cosine", lambda *_: 0)
+        hit = request(client, "GET", f"/w/{biz_x['id']}/knowledge/search?q=warranty", token=owner_x["access_token"])
+        assert len(hit) == 1 and "24 months" in hit[0]["text"]
+        assert request(client, "GET", f"/w/{biz_x['id']}/knowledge/search?q=unrelated", token=owner_x["access_token"]) == []
 
     # Customer authenticated AI chat with Business X retrieves ONLY Business X chunks
     conv = request(

@@ -100,6 +100,12 @@ export function Sources({ sources }: { sources: Source[] }) {
   return <ul className="sources" aria-label="Sources">{sources.map((source, index) => <li key={index}>{source.document}{source.page ? ` · p. ${source.page}` : ''}</li>)}</ul>
 }
 
+export function AssistantText({ body }: { body: string | null }) {
+  return <p>{body?.split(/(\*\*[^*\r\n]+\*\*)/g).map((part, index) =>
+    index % 2 ? <strong key={index}>{part.slice(2, -2)}</strong> : part
+  )}</p>
+}
+
 function Preview({ load, name }: { load: () => Promise<Response>; name: string }) {
   const [open, setOpen] = useState(false)
   const [view, setView] = useState('')
@@ -125,7 +131,8 @@ export function Messages({ messages, download, attachment }: { messages: Message
   if (!messages.length) return <Empty>No messages yet.</Empty>
   return <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`bubble ${message.role}`}>
     <small>{label(message.role)} · {date(message.created_at)}</small>
-    {message.attachment_name && download ? <button className="text-button" onClick={() => download(message)}>{message.attachment_name}</button> : <p>{message.body}</p>}
+    {message.attachment_name && download ? <button className="text-button" onClick={() => download(message)}>{message.attachment_name}</button>
+      : message.role === 'assistant' ? <AssistantText body={message.body}/> : <p>{message.body}</p>}
     {attachment && message.attachment_name && /\.(png|jpe?g)$/i.test(message.attachment_name) &&
       <Preview name={message.attachment_name} load={() => attachment(message)}/>}
     <Sources sources={message.sources}/>

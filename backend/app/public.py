@@ -3,7 +3,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import or_, select
 
-from .agents import AgentRun
+from .agents import AgentRun, awaiting_ticket_details
 from .db import set_tenant, transaction
 from .models import Business, Conversation, Message, Ticket, now
 from .rag import load_upload
@@ -149,7 +149,7 @@ def chat(data: Chat, request: Request, token=Depends(guest_claims)):
         db.add(Message(tenant_id=tenant, conversation_id=row.id, role="customer", body=data.body))
         row.unread, row.updated_at = True, now()
         notify(db, tenant, "new_message", "New customer message", row.id)
-        if row.mode == "human" and data.action not in ("update_ticket", "create_ticket"):
+        if row.mode == "human" and data.action not in ("update_ticket", "create_ticket") and not awaiting_ticket_details(history):
             return {"body": None, "sources": [], "status": "human"}
         assistant = assistant_for(db, tenant)
         result = AgentRun(db, row, data, history, assistant).run()

@@ -11,7 +11,7 @@ import pymupdf
 from docx import Document as WordDocument
 from fastapi import HTTPException, UploadFile
 from openai import OpenAI
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .config import settings
 from .models import Chunk, Document, VectorCleanup
@@ -258,12 +258,36 @@ def clean_vectors(db, job):
     db.delete(job)
 
 
+SEARCH_TERMS = re.compile(r"\w+(?:-\w+)*")
+SEARCH_STOP_WORDS = set("about and are can could does from have how into please should that the their this what when where which will with would you your".split())
+
+
+def keyword_hits(db, statement, query, limit):
+    terms = set(SEARCH_TERMS.findall(query.casefold())) - SEARCH_STOP_WORDS
+    terms = sorted((term for term in terms if len(term) >= 3), key=lambda term: (-len(term), term))[:8]
+    if not terms:
+        return []
+    rows = db.execute(statement.where(or_(*(Chunk.content.icontains(term, autoescape=True) for term in terms))))
+    scored = []
+    for chunk, name in rows:
+        matches = set(terms).intersection(SEARCH_TERMS.findall(chunk.content.casefold()))
+        if len(matches) >= 2 or (len(terms) == 1 and len(terms[0]) >= 5 and matches):
+            scored.append((len(matches), chunk, name))
+    scored.sort(key=lambda row: (-row[0], row[1].id))
+    return [{"id": chunk.id, "document": name, "page": chunk.page, "text": chunk.content,
+             "score": round(count / len(terms), 3)} for count, chunk, name in scored[:limit]]
+
+
 def retrieve(db, tenant, query):
     config = settings()
     ready = db.scalar(select(Document.id).where(Document.tenant_id == tenant,
                                                   Document.status == "completed").limit(1))
     if not ready:
         return []
+    chunks = select(Chunk, Document.name).join(
+        Document, (Document.id == Chunk.document_id) & (Document.tenant_id == Chunk.tenant_id),
+    ).where(Chunk.tenant_id == tenant, Chunk.revision == Document.indexed_revision,
+            Document.status == "completed")
     query_vec = embed([query])[0]
     backend = resolve_vector_backend()
     if backend == "chroma":
@@ -272,24 +296,18 @@ def retrieve(db, tenant, query):
             include=["distances"],
         )
         if not matches["ids"] or not matches["distances"]:
-            return []
+            return keyword_hits(db, chunks, query, config.retrieval_count)
         scores = {key: 1 - distance for key, distance in zip(matches["ids"][0], matches["distances"][0])
                   if 1 - distance >= config.similarity_threshold}
         if not scores:
-            return []
-        rows = db.execute(select(Chunk, Document.name).join(
-            Document, (Document.id == Chunk.document_id) & (Document.tenant_id == Chunk.tenant_id),
-        ).where(Chunk.tenant_id == tenant, Chunk.id.in_(scores), Chunk.revision == Document.indexed_revision,
-                Document.status == "completed"))
+            return keyword_hits(db, chunks, query, config.retrieval_count)
+        rows = db.execute(chunks.where(Chunk.id.in_(scores)))
         ordered = sorted(rows, key=lambda row: scores[row[0].id], reverse=True)
         return [{"id": chunk.id, "document": name, "page": chunk.page,
                  "text": chunk.content, "score": round(scores[chunk.id], 3)}
-                for chunk, name in ordered[:config.retrieval_count]]
+                for chunk, name in ordered[:config.retrieval_count]] or keyword_hits(db, chunks, query, config.retrieval_count)
 
-    rows = db.execute(select(Chunk, Document.name).join(
-        Document, (Document.id == Chunk.document_id) & (Document.tenant_id == Chunk.tenant_id),
-    ).where(Chunk.tenant_id == tenant, Chunk.revision == Document.indexed_revision,
-            Document.status == "completed", Chunk.embedding.is_not(None)))
+    rows = db.execute(chunks.where(Chunk.embedding.is_not(None)))
     scored = []
     for chunk, name in rows:
         score = _cosine(query_vec, chunk.embedding)
@@ -298,4 +316,4 @@ def retrieve(db, tenant, query):
     scored.sort(key=lambda item: item[0], reverse=True)
     return [{"id": chunk.id, "document": name, "page": chunk.page,
              "text": chunk.content, "score": round(score, 3)}
-            for score, chunk, name in scored[:config.retrieval_count]]
+            for score, chunk, name in scored[:config.retrieval_count]] or keyword_hits(db, chunks, query, config.retrieval_count)

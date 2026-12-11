@@ -474,7 +474,7 @@ function Chat({ code }: { code: string }) {
   }
   const send = (action: Action, ticket_id?: string, text = draft) => {
     if (!text.trim() || busy) return
-    if (action !== 'message' && !window.confirm(action === 'request_human'
+    if (action !== 'message' && (action !== 'create_ticket' || draft.trim()) && !window.confirm(action === 'request_human'
       ? 'Share this conversation with the support team?'
       : action === 'create_ticket' ? 'Create a support ticket with these details?' : 'Add these details to the selected ticket?')) return
     void run(async () => {
@@ -576,7 +576,9 @@ function Chat({ code }: { code: string }) {
               <button className="primary icon" aria-label="Send message" disabled={busy || !draft.trim()}><Send size={18}/></button>
             </form>
             <div className="row wrap">
-              <button className="text-button" disabled={busy || !draft.trim()} onClick={() => send('create_ticket')}>Open ticket</button>
+              <button className="text-button" disabled={busy} onClick={() => send('create_ticket', undefined, draft.trim() || 'Open a ticket')}>
+                {busy ? 'Please wait…' : 'Open ticket'}
+              </button>
               {history.data.mode !== 'human' && (
                 <button className="text-button" disabled={busy} onClick={() => send('request_human', undefined, draft || 'Please connect me with a support representative.')}>
                   Request human

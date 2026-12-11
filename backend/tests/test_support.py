@@ -230,6 +230,27 @@ def test_staff_queue_assignment_notes_and_push(client, monkeypatch):
     request(client, "DELETE", staff + "/devices", token=responder_token, json=device, expected=204)
 
 
+def test_ticket_intake_button_cancel_and_provider_fallback(client, monkeypatch):
+    def unavailable():
+        raise RuntimeError("provider is offline")
+
+    monkeypatch.setattr(agents, "llm", unavailable)
+    owner = account(client)
+    _, staff, public = workspace(client, owner)
+    customer = guest(client, public)["token"]
+    endpoint = public + "/conversation/messages"
+    for action in ("message", "create_ticket"):
+        reply = request(client, "POST", endpoint, token=customer, json={"body": "Open a ticket", "action": action})
+        assert "Reply with a short description" in reply["body"]
+    reply = request(client, "POST", endpoint, token=customer, json={"body": "cancel"})
+    assert "won’t open a ticket" in reply["body"]
+    assert not request(client, "GET", staff + "/tickets", token=owner["access_token"])
+    reply = request(client, "POST", endpoint, token=customer,
+                    json={"body": "The invoice shows two charges", "action": "create_ticket"})
+    assert reply["status"] == "ticket"
+    assert request(client, "GET", staff + "/tickets", token=owner["access_token"])[0]["title"] == "The invoice shows two charges"
+
+
 def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch):
     queue, tools = scripted_llm(monkeypatch)
     a = account(client)
@@ -242,14 +263,14 @@ def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch)
     endpoint = public_a + "/conversation/messages"
     issue = {"title": "Wrong product arrived", "description": "I received the wrong item.",
              "category": "Product Issue", "priority": "high"}
-    queue.extend([("categorize_customer_query", {"route": "ticket", "category": "Product Issue"}),
-                  ("create_support_ticket", issue), None])
+    for greeting in ("hi", "Hlo!", "Hello, how are you?"):
+        turn = request(client, "POST", endpoint, token=customer, json={"body": greeting})
+        assert turn["status"] == "greeting" and turn["sources"] == []
     turn = request(client, "POST", endpoint, token=customer, json={"body": "Open a ticket for my wrong item"})
-    assert turn["status"] == "confirmation"
+    assert turn["status"] == "confirmation" and "Reply with a short description" in turn["body"]
     assert not request(client, "GET", staff_a + "/tickets", token=alpha)
-    queue.extend([("categorize_customer_query", {"route": "ticket", "category": "Product Issue"}),
-                  ("check_duplicate_ticket", {}), ("create_support_ticket", issue)])
-    turn = request(client, "POST", endpoint, token=customer, json={"body": issue["description"], "action": "create_ticket"})
+    queue.append(("create_support_ticket", issue))
+    turn = request(client, "POST", endpoint, token=customer, json={"body": issue["description"]})
     tickets = request(client, "GET", staff_a + "/tickets", token=alpha)
     ticket = tickets[0]["id"]
     assert turn["status"] == "ticket" and turn["ticket_id"] == ticket and f"TKT-{ticket[-4:].upper()}" in turn["body"]
