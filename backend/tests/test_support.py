@@ -230,6 +230,52 @@ def test_staff_queue_assignment_notes_and_push(client, monkeypatch):
     request(client, "DELETE", staff + "/devices", token=responder_token, json=device, expected=204)
 
 
+@pytest.mark.parametrize("message", [
+    "greetingss", "Hellooo! 👋", "Hiya there!", "How's it going?", "Gud morning",
+    "Buenos días", "Assalamu alaikum", "السلام عليكم", "你好", "Bonjour !",
+])
+def test_greeting_variants(message):
+    assert agents.is_greeting(message)
+
+
+@pytest.mark.parametrize("message", [
+    "Hello, how do I reset my password?", "Greetings, open a ticket",
+    "Hi, is my refund ready?", "Help", "Shipping", "Hello 123",
+])
+def test_greeting_does_not_consume_substantive_messages(message):
+    assert not agents.is_greeting(message)
+
+
+def test_assistant_preview_recognizes_unlisted_social_language(client, monkeypatch):
+    queue, calls = scripted_llm(monkeypatch)
+    owner = account(client)
+    _, staff, _ = workspace(client, owner)
+    args = {"token": owner["access_token"]}
+    reply = request(client, "POST", staff + "/assistant/test", json={"body": "greetingss"}, **args)
+    assert reply["status"] == "greeting" and reply["sources"] == [] and not calls
+    queue.append(("categorize_customer_query", {"route": "social", "category": "General Inquiry"}))
+    reply = request(client, "POST", staff + "/assistant/test", json={"body": "G'day, stranger"}, **args)
+    assert reply["status"] == "greeting" and reply["sources"] == []
+    assert calls == ["categorize_customer_query"] and not queue
+    monkeypatch.setattr(agents, "retrieve", lambda *_: [
+        {"id": "qa-policy", "document": "Reset guide", "page": None, "text": "Wait 17 minutes after a reset."},
+    ])
+    queue.extend([
+        ("categorize_customer_query", {"route": "support", "category": "General Inquiry"}),
+        ("search_knowledge_base", {"query": "wait after reset"}),
+        ("answer_from_sources", {"answer": "After a reset, wait 17 minutes.", "source_ids": ["qa-policy"]}),
+    ])
+    reply = request(client, "POST", staff + "/assistant/test", json={"body": "Howdy! How long do I wait after a reset?"}, **args)
+    assert reply["body"] == "After a reset, wait 17 minutes."
+    assert reply["sources"] == [{"document": "Reset guide", "page": None}]
+    queue.extend([
+        ("categorize_customer_query", {"route": "support", "category": "General Inquiry"}),
+        ("ask_clarifying_question", {"question": "Which connector are you asking about?"}),
+    ])
+    reply = request(client, "POST", staff + "/assistant/test", json={"body": "Connector"}, **args)
+    assert reply["status"] == "clarification" and reply["sources"] == [] and not queue
+
+
 def test_ticket_intake_button_cancel_and_provider_fallback(client, monkeypatch):
     def unavailable():
         raise RuntimeError("provider is offline")
@@ -266,7 +312,7 @@ def test_agent_permissions_tickets_escalation_and_isolation(client, monkeypatch)
     for greeting in ("hi", "Hlo!", "Hello, how are you?"):
         turn = request(client, "POST", endpoint, token=customer, json={"body": greeting})
         assert turn["status"] == "greeting" and turn["sources"] == []
-    turn = request(client, "POST", endpoint, token=customer, json={"body": "Open a ticket for my wrong item"})
+    turn = request(client, "POST", endpoint, token=customer, json={"body": "Greetingss! Open a ticket for my wrong item"})
     assert turn["status"] == "confirmation" and "Reply with a short description" in turn["body"]
     assert not request(client, "GET", staff_a + "/tickets", token=alpha)
     queue.append(("create_support_ticket", issue))
