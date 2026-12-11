@@ -55,20 +55,27 @@ def scripted_llm(monkeypatch):
         assert queue, f"Unexpected LLM call for {payload['messages'][-1]}"
         action = queue.pop(0)
         call = None
+        content = "finished"
         if action:
             name, arguments = action
-            assert name in {tool["function"]["name"] for tool in payload["tools"]}
-            if isinstance(payload["tool_choice"], dict):
-                assert payload["tool_choice"]["function"]["name"] == name
-            definitions.append(name)
-            if callable(arguments):
-                arguments = arguments(payload)
-            call = [{"id": f"call_{uuid4().hex[:10]}", "type": "function",
-                     "function": {"name": name, "arguments": json.dumps(arguments)}}]
+            if name == "invalid_tool_response":
+                return httpx.Response(400, json={"error": {"message": "Malformed tool arguments", "code": "tool_use_failed"}})
+            if name == "structured_answer":
+                assert payload["response_format"] == {"type": "json_object"} and "tools" not in payload
+                content = json.dumps(arguments)
+            else:
+                assert name in {tool["function"]["name"] for tool in payload["tools"]}
+                if isinstance(payload["tool_choice"], dict):
+                    assert payload["tool_choice"]["function"]["name"] == name
+                definitions.append(name)
+                if callable(arguments):
+                    arguments = arguments(payload)
+                call = [{"id": f"call_{uuid4().hex[:10]}", "type": "function",
+                         "function": {"name": name, "arguments": json.dumps(arguments)}}]
         return httpx.Response(200, json={
             "id": "test", "object": "chat.completion", "created": 1, "model": "integration-fixture",
             "choices": [{"index": 0, "finish_reason": "tool_calls" if call else "stop",
-                         "message": {"role": "assistant", "content": None if call else "finished", "tool_calls": call}}],
+                         "message": {"role": "assistant", "content": None if call else content, "tool_calls": call}}],
         })
 
     transport = httpx.MockTransport(receive)
@@ -274,6 +281,15 @@ def test_assistant_preview_recognizes_unlisted_social_language(client, monkeypat
     ])
     reply = request(client, "POST", staff + "/assistant/test", json={"body": "Connector"}, **args)
     assert reply["status"] == "clarification" and reply["sources"] == [] and not queue
+    for source_id, expected in (("qa-policy", "grounded"), ("invented", "unsupported")):
+        queue.extend([
+            ("categorize_customer_query", {"route": "support", "category": "General Inquiry"}),
+            ("search_knowledge_base", {"query": "wait after reset"}),
+            ("invalid_tool_response", {}),
+            ("structured_answer", {"answer": "After a reset, wait 17 minutes.", "source_ids": [source_id]}),
+        ])
+        reply = request(client, "POST", staff + "/assistant/test", json={"body": "How long after a reset?"}, **args)
+        assert reply["status"] == expected and not queue
 
 
 def test_ticket_intake_button_cancel_and_provider_fallback(client, monkeypatch):
